@@ -12,6 +12,7 @@
 #
 # Usage:
 #   ytfast [options] URL [URL ...]
+#   ytfast              (no link: asks you to paste one)
 #
 # Options:
 #   -q HEIGHT   max video height, e.g. 2160, 1080, 720 (default: best available)
@@ -29,7 +30,7 @@ OUTDIR="$HOME/Downloads/ytfast"
 JOBS=4
 FRAGS=16
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while getopts ":q:ao:j:c:h" opt; do
   case $opt in
@@ -44,7 +45,33 @@ while getopts ":q:ao:j:c:h" opt; do
   esac
 done
 shift $((OPTIND - 1))
-[ $# -ge 1 ] || usage 1
+
+is_url() { [[ "$1" =~ ^https?://[^[:space:]]+$ ]] && [[ "$1" != *VIDEO_ID* && "$1" != *LIST_ID* ]]; }
+
+# No link given: offer the YouTube link on the clipboard, or ask for one.
+if [ $# -eq 0 ]; then
+  clip=""
+  command -v pbpaste >/dev/null && clip=$(pbpaste 2>/dev/null | head -1 | tr -d '[:space:]') || true
+  if is_url "$clip" && [[ "$clip" == *youtu* ]]; then
+    read -r -p "Download the link on your clipboard? $clip [Y/n] " ans </dev/tty || ans=n
+    [[ "$ans" =~ ^[Nn] ]] || set -- "$clip"
+  fi
+  while [ $# -eq 0 ]; do
+    read -r -p "Paste a YouTube link (or press Enter to quit): " link </dev/tty || exit 1
+    [ -z "$link" ] && exit 0
+    link=${link//\"/}
+    if is_url "$link"; then set -- "$link"; else echo "That isn't a link. Copy it from your browser's address bar; it starts with https://" >&2; fi
+  done
+fi
+
+for u in "$@"; do
+  if ! is_url "$u"; then
+    echo "\"$u\" isn't a real YouTube link." >&2
+    echo "Copy the link from your browser's address bar (it starts with https://) and run:  ytfast \"<link>\"" >&2
+    echo "Or just run  ytfast  and paste the link when asked." >&2
+    exit 1
+  fi
+done
 
 command -v yt-dlp >/dev/null || { echo "yt-dlp is not installed: pip install -U yt-dlp" >&2; exit 1; }
 command -v ffmpeg >/dev/null || echo "warning: ffmpeg not found; audio+video merging will fail" >&2

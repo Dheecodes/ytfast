@@ -13,6 +13,7 @@ This installs `ytfast` (plus `yt-dlp` if you don't have it) in `~/.local/bin`. I
 ## Usage
 
 ```bash
+ytfast                                                       # asks you to paste a link
 ytfast "https://www.youtube.com/watch?v=VIDEO_ID"            # best quality, MP4
 ytfast -q 1080 "https://www.youtube.com/watch?v=VIDEO_ID"    # max 1080p
 ytfast -a "https://www.youtube.com/watch?v=VIDEO_ID"         # audio only, MP3
