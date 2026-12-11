@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytfast — fast YouTube downloader for your terminal</title>
+<meta name="description" content="ytfast downloads YouTube videos as MP4 with parallel fragments, throttle recovery and parallel playlists. One-line install for macOS and Linux.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #12161f; --line: #222938; --text: #e8ebf2; --muted: #98a2b6;
+    --accent: #ff3b5c; --accent2: #ffb03b; --ok: #3ddc97;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: radial-gradient(900px 420px at 50% 120px, rgba(255,59,92,.18), transparent 70%) no-repeat, var(--bg); color: var(--text); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  a { color: inherit; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: -.02em; text-decoration: none; }
+  .logo span { color: var(--accent); }
+  nav .links { display: flex; gap: 22px; font-size: 14px; color: var(--muted); }
+  nav .links a { text-decoration: none; } nav .links a:hover { color: var(--text); }
+
+  .hero { padding: 72px 0 56px; text-align: center; position: relative; }
+  .badge { display: inline-block; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; margin-bottom: 22px; }
+  h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.05; letter-spacing: -.035em; margin: 0 0 18px; }
+  h1 em { font-style: normal; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 auto 36px; }
+
+  .install { display: flex; align-items: stretch; max-width: 760px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; text-align: left; }
+  .install code { flex: 1; font: 14px var(--mono); padding: 16px 18px; white-space: nowrap; overflow-x: auto; color: var(--text); scrollbar-width: none; }
+  .install code::-webkit-scrollbar, .row code::-webkit-scrollbar { display: none; }
+  .install code::before { content: "$ "; color: var(--accent); }
+  button.copy { border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--text); font: 600 14px inherit; padding: 0 20px; cursor: pointer; min-width: 92px; }
+  button.copy:hover { background: #1a2030; }
+  button.copy.done { color: var(--ok); }
+  .sub { font-size: 14px; color: var(--muted); margin-top: 14px; }
+  .cta { display: flex; gap: 12px; justify-content: center; margin-top: 28px; flex-wrap: wrap; }
+  .btn { text-decoration: none; padding: 11px 20px; border-radius: 10px; font-weight: 600; font-size: 15px; border: 1px solid var(--line); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:hover { filter: brightness(1.1); }
+
+  .term { max-width: 760px; margin: 56px auto 0; border: 1px solid var(--line); border-radius: 12px; background: #0e1118; text-align: left; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+  .term .bar { display: flex; gap: 7px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .term .bar i { width: 11px; height: 11px; border-radius: 50%; background: #2a3142; }
+  .term pre { margin: 0; padding: 18px 20px; font: 13.5px/1.7 var(--mono); color: #c9d1e3; min-height: 230px; white-space: pre-wrap; }
+  .term .p { color: var(--accent); } .term .g { color: var(--ok); } .term .d { color: var(--muted); }
+  .cursor { display: inline-block; width: 8px; height: 15px; background: #c9d1e3; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  section { padding: 72px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 30px; letter-spacing: -.02em; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 32px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+  .card .ic { font-size: 22px; } .card h3 { margin: 10px 0 6px; font-size: 17px; } .card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .usage { display: grid; gap: 12px; margin-top: 28px; }
+  .row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+  .row code { font: 14px var(--mono); overflow-x: auto; white-space: nowrap; }
+  .row span { color: var(--muted); font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 28px; font-size: 15px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+  td code { font: 14px var(--mono); color: var(--accent2); }
+
+  .steps { counter-reset: s; display: grid; gap: 14px; margin-top: 28px; }
+  .step { counter-increment: s; display: flex; gap: 16px; align-items: flex-start; }
+  .step::before { content: counter(s); flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .step p { margin: 3px 0 0; } .step code { font: 14px var(--mono); background: var(--panel); padding: 2px 6px; border-radius: 5px; }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; } nav .links a.hide { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="logo" href="#">yt<span>fast</span> ⚡</a>
+    <div class="links">
+      <a href="#features" class="hide">Features</a>
+      <a href="#usage" class="hide">Usage</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/Dheecodes/ytfast">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="badge">Free &amp; open source · macOS &amp; Linux</div>
+    <h1>YouTube downloads,<br><em>as fast as your connection allows.</em></h1>
+    <p class="lead">ytfast is a command-line downloader built on yt-dlp. It pulls 16 pieces of each video at once, works around YouTube's slowdowns and saves MP4 files that play everywhere.</p>
+
+    <div class="install" id="install-box">
+      <code id="cmd">curl -fsSL https://raw.githubusercontent.com/Dheecodes/ytfast/main/install.sh | bash</code>
+      <button class="copy" data-copy="cmd">Copy</button>
+    </div>
+    <p class="sub">Paste into Terminal. It installs <code>ytfast</code>, plus yt-dlp and ffmpeg if they're missing.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Get started</a>
+      <a class="btn" href="https://github.com/Dheecodes/ytfast">View on GitHub</a>
+    </div>
+
+    <div class="term" aria-label="Example ytfast session">
+      <div class="bar"><i></i><i></i><i></i></div>
+      <pre id="demo"></pre>
+    </div>
+  </header>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Why it's fast</h2>
+    <p class="muted">The same tricks the fastest downloaders use, switched on by default.</p>
+    <div class="grid">
+      <div class="card"><div class="ic">🧩</div><h3>16 parallel pieces</h3><p>Each video is fetched in 16 fragments at the same time instead of one long stream.</p></div>
+      <div class="card"><div class="ic">🚦</div><h3>Beats throttling</h3><p>Streams are requested in 10 MB chunks, and a fresh link is fetched if speed drops below 100 KB/s.</p></div>
+      <div class="card"><div class="ic">📚</div><h3>Parallel playlists</h3><p>Playlists and channels download 4 videos at once. Raise it with <code>-j 8</code>.</p></div>
+      <div class="card"><div class="ic">🎞️</div><h3>MP4 that plays everywhere</h3><p>H.264 video and AAC audio, joined without re-encoding, so it opens in QuickTime, Windows and phones.</p></div>
+      <div class="card"><div class="ic">🔁</div><h3>Never twice</h3><p>It remembers what you've downloaded, so re-running a playlist only fetches new videos.</p></div>
+      <div class="card"><div class="ic">🚀</div><h3>aria2 turbo</h3><p>If aria2 is installed, ytfast uses 16 connections per file automatically.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="usage">
+  <div class="wrap">
+    <h2>Usage</h2>
+    <p class="muted">Files are saved to <code>~/Downloads/ytfast</code>.</p>
+    <div class="usage">
+      <div class="row"><code>ytfast</code><span>Asks you to paste a link (or uses one on your clipboard)</span></div>
+      <div class="row"><code>ytfast "https://youtu.be/…"</code><span>Best quality, saved as MP4</span></div>
+      <div class="row"><code>ytfast -q 1080 "https://youtu.be/…"</code><span>Up to 1080p</span></div>
+      <div class="row"><code>ytfast -a "https://youtu.be/…"</code><span>Audio only, MP3</span></div>
+      <div class="row"><code>ytfast -j 8 "https://youtube.com/playlist?list=…"</code><span>Whole playlist, 8 videos at once</span></div>
+    </div>
+    <table>
+      <thead><tr><th>Option</th><th>What it does</th><th>Default</th></tr></thead>
+      <tbody>
+        <tr><td><code>-q HEIGHT</code></td><td>Highest resolution: 2160, 1080, 720…</td><td>best</td></tr>
+        <tr><td><code>-a</code></td><td>Audio only, saved as MP3</td><td>off</td></tr>
+        <tr><td><code>-o DIR</code></td><td>Output folder</td><td>~/Downloads/ytfast</td></tr>
+        <tr><td><code>-j N</code></td><td>Videos downloaded at the same time</td><td>4</td></tr>
+        <tr><td><code>-c N</code></td><td>Pieces of each video downloaded at the same time</td><td>16</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install in a minute</h2>
+    <div class="steps">
+      <div class="step"><p>Open <b>Terminal</b> (macOS: press ⌘ Space and type “Terminal”).</p></div>
+      <div class="step"><p>Paste the install command and press Enter:</p></div>
+    </div>
+    <div class="install" style="margin:16px 0 0 46px; max-width:none">
+      <code id="cmd2">curl -fsSL https://raw.githubusercontent.com/Dheecodes/ytfast/main/install.sh | bash</code>
+      <button class="copy" data-copy="cmd2">Copy</button>
+    </div>
+    <div class="steps" style="counter-reset: s 2">
+      <div class="step"><p>Type <code>ytfast</code>, press Enter, and paste a YouTube link when asked.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>ytfast · MIT license · built on <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a></div>
+    <div>Only download videos you own or have permission to save.</div>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll("button.copy").forEach(b => b.addEventListener("click", async () => {
+    const text = document.getElementById(b.dataset.copy).textContent;
+    try { await navigator.clipboard.writeText(text); } catch {
+      const r = document.createRange(); r.selectNodeContents(document.getElementById(b.dataset.copy));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy"); s.removeAllRanges();
+    }
+    b.textContent = "Copied ✓"; b.classList.add("done");
+    setTimeout(() => { b.textContent = "Copy"; b.classList.remove("done"); }, 1600);
+  }));
+
+  // Typing demo of a ytfast session
+  const lines = [
+    ['<span class="p">$</span> ', 'ytfast', 'type'],
+    ['<span class="d">Paste a YouTube link: </span>', 'https://www.youtube.com/watch?v=5lE39MPIN8o', 'type'],
+    ['▶ 1 video(s) → ~/Downloads/ytfast  <span class="d">(jobs=4, fragments=16)</span>', '', 'out'],
+    ['[download] <span class="g">100%</span> of 161.6MiB in 00:00:54 at 2.99MiB/s', '', 'out'],
+    ['[download] <span class="g">100%</span> of  10.4MiB in 00:00:03 at 2.98MiB/s', '', 'out'],
+    ['[Merger] Merging formats into "My Video [5lE39MPIN8o].mp4"', '', 'out'],
+    ['<span class="g">✔ Done in 65s</span> → ~/Downloads/ytfast', '', 'out'],
+  ];
+  const el = document.getElementById("demo");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  async function run() {
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    while (true) {
+      let html = "";
+      for (const [pre, typed, kind] of lines) {
+        if (reduce) { html += pre + typed + "\n"; continue; }
+        if (kind === "type") {
+          for (let i = 0; i <= typed.length; i++) {
+            el.innerHTML = html + pre + typed.slice(0, i) + '<span class="cursor"></span>';
+            await sleep(i === 0 ? 450 : 38);
+          }
+          html += pre + typed + "\n"; await sleep(350);
+        } else {
+          html += pre + "\n"; el.innerHTML = html + '<span class="cursor"></span>'; await sleep(520);
+        }
+      }
+      el.innerHTML = html + '<span class="p">$</span> <span class="cursor"></span>';
+      if (reduce) return;
+      await sleep(4200);
+    }
+  }
+  run();
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # ytfast ⚡
 
+**Website:** https://dheecodes.github.io/ytfast/
+
 A fast YouTube downloader for the command line, built on [yt-dlp](https://github.com/yt-dlp/yt-dlp). Videos are saved as MP4 files that play everywhere.
 
 ## Install
