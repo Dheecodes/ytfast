@@ -88,6 +88,9 @@
   .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--warn)); transition:width .3s; }
   .job .sub { color:var(--muted); font-size:13px; display:flex; justify-content:space-between; gap:10px; }
   .job.done .bar i { background:var(--ok); } .job.error .sub { color:var(--err); }
+  .job.cancelled .bar i { background:#4a5163; } .job.cancelled .sub { color:var(--muted); }
+  .cancel { flex:none; font:600 12px inherit; padding:4px 10px; border-radius:8px; border:1px solid #5a2a31; background:#2a1418; color:#ff8a98; cursor:pointer; }
+  .cancel:hover { background:#3a1a20; } .cancel:disabled { opacity:.5; cursor:default; }
   .files { margin-top:10px; display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
   .file { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13px; }
   .file span { flex:1 1 100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#c9d1e3; }
@@ -340,11 +343,17 @@ async function poll() {
     const files = j.status === "done" ? `<div class="files">${j.files.map(f => `<div class="file"><span>${esc(f)}</span>
         <button data-a="open" data-f="${esc(f)}">Open</button><button data-a="reveal" data-f="${esc(f)}">Show in folder</button>
         <a href="/api/file/${encodeURIComponent(f)}" download>Save as…</a></div>`).join("")}</div>` : "";
-    return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}${j.clip ? " ✂ " + hms(j.clip[0]) + "–" + (j.clip[1] != null ? hms(j.clip[1]) : "end") : ""}</span></div>
+    const cancel = j.status === "running" ? `<button class="cancel" data-cancel="${esc(j.id)}" ${j.cancel ? "disabled" : ""} title="Stop this download and delete its partial files">✕ Cancel</button>` : "";
+    return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}${j.clip ? " ✂ " + hms(j.clip[0]) + "–" + (j.clip[1] != null ? hms(j.clip[1]) : "end") : ""}</span>${cancel}</div>
       <div class="bar"><i style="width:${j.status === "error" ? 100 : Math.max(2, j.percent)}%"></i></div><div class="sub">${sub}</div>${files}</div>`;
   }).join("");
   $("jobs").querySelectorAll("button[data-a]").forEach(b => b.onclick = () =>
     fetch("/api/" + b.dataset.a, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: b.dataset.f }) }));
+  $("jobs").querySelectorAll("button[data-cancel]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Cancelling…";
+    try { await fetch("/api/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.cancel }) }); } catch {}
+    poll();
+  });
   pollTimer = setTimeout(poll, jobs.some(j => j.status === "running") ? 700 : 4000);
 }
 

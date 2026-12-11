@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -118,7 +119,11 @@ def unique_dest(path):
 
 
 def stream(cmd, job, workdir, log):
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    if job.get("cancel"):
+        return 1
+    # Own process group, so Cancel also stops the ffmpeg/aria2c it starts.
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                            start_new_session=True)
     job["pid"] = proc.pid
     for line in proc.stdout:
         line = line.rstrip()
@@ -143,10 +148,16 @@ def run_job(job_id):
     try:
         code = stream(cmd, job, workdir, log)
         # Photos from a page gallery-dl doesn't know: scan the page for images.
+        if job.get("cancel"):
+            job.update(status="cancelled", stage="", speed="", eta="", error="Cancelled. Partial files were removed.")
+            return
         if job["kind"] == "photos" and GALLERYDL and not any(workdir.rglob("*.*")) \
                 and any("unsupported url" in l.lower() for l in log):
             job["stage"] = "Looking for images on the page…"
             code = stream(cmd[:-1] + ["generic:" + job["url"]], job, workdir, log)
+        if job.get("cancel"):
+            job.update(status="cancelled", stage="", speed="", eta="", error="Cancelled. Partial files were removed.")
+            return
         files = []
         for f in sorted(p for p in workdir.rglob("*") if p.is_file()):
             if f.suffix in (".part", ".ytdl", ".temp") or ".f" in f.stem.split(" [")[-1]:
@@ -166,6 +177,28 @@ def run_job(job_id):
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
         job["finished"] = time.time()
+
+
+def cancel_job(job):
+    """Stop a running download and everything it started."""
+    if job.get("status") != "running":
+        return False
+    job["cancel"] = True
+    job["stage"] = "Cancelling…"
+    pid = job.get("pid")
+    if pid:
+        def kill():
+            for sig, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 0)):
+                try:
+                    os.killpg(pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    return
+                for _ in range(wait * 10):
+                    if job.get("status") != "running":
+                        return
+                    time.sleep(0.1)
+        threading.Thread(target=kill, daemon=True).start()
+    return True
 
 
 def friendly_error(err, job):
@@ -335,6 +368,11 @@ class Handler(BaseHTTPRequestHandler):
                                 "files": [], "error": "", "created": time.time()}
             threading.Thread(target=run_job, args=(job_id,), daemon=True).start()
             return self.send_json({"id": job_id})
+        if path == "/api/cancel":
+            job = JOBS.get(str(data.get("id", "")))
+            if not job:
+                return self.send_json({"error": "not found"}, 404)
+            return self.send_json({"ok": cancel_job(job)})
         if path in ("/api/reveal", "/api/open"):
             f = OUTDIR / Path(str(data.get("file", ""))).name
             if not f.is_file():
@@ -356,6 +394,8 @@ def main():
         print(f"ytfast UI is already running at {url}")
         webbrowser.open(url + extra)
         return
+    # Leftover temp folders from downloads interrupted when the app last closed.
+    shutil.rmtree(OUTDIR / ".jobs", ignore_errors=True)
     print(f"⚡ ytfast UI running at {url}  (saving to {OUTDIR})")
     if not GALLERYDL:
         print("   Tip: install gallery-dl for Instagram/X photo posts:  python3 -m pip install --user gallery-dl")
@@ -365,6 +405,14 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        running = [j for j in JOBS.values() if j.get("status") == "running"]
+        for j in running:
+            cancel_job(j)
+        deadline = time.time() + 5
+        while any(j.get("status") == "running" for j in running) and time.time() < deadline:
+            time.sleep(0.1)
+        if running:
+            print(f"\nStopped {len(running)} unfinished download(s).")
         print("\nStopped.")
 
 
