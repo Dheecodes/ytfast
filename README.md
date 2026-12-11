@@ -2,7 +2,7 @@
 
 **Website:** https://dheecodes.github.io/ytfast/
 
-A fast YouTube downloader for the command line, built on [yt-dlp](https://github.com/yt-dlp/yt-dlp). Videos are saved as MP4 files that play everywhere.
+Paste a link, download anything: videos (MP4), songs (MP3), thumbnails and photos from **YouTube, Instagram, X, Facebook, TikTok and 1000+ sites**. Built on [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [gallery-dl](https://github.com/mikf/gallery-dl), and it runs on your own computer.
 
 ## Install
 
@@ -10,9 +10,25 @@ A fast YouTube downloader for the command line, built on [yt-dlp](https://github
 curl -fsSL https://raw.githubusercontent.com/Dheecodes/ytfast/main/install.sh | bash
 ```
 
-This installs `ytfast` (plus `yt-dlp` if you don't have it) in `~/.local/bin`. It also needs **ffmpeg**, which the installer adds with Homebrew or apt when it can.
+This installs `ytfast`, the `ytfast ui` app, `yt-dlp` and `gallery-dl` if you don't have them. It also needs **ffmpeg**, which the installer adds with Homebrew or apt when it can.
 
-## Usage
+## The paste-a-link app
+
+```bash
+ytfast ui
+```
+
+Opens a page in your browser with three sections:
+
+- **YouTube**: Video MP4 · Song/Music MP3 · Thumbnail
+- **Instagram**: Reels/posts MP4 · Audio MP3 · Photos · Thumbnail
+- **X · Facebook · any site**: Video MP4 · Audio MP3 · Photos/Images · Thumbnail
+
+Paste a link (the section is picked for you), choose what you want, and click **Download**. You get a preview, a progress bar and Open / Show in folder buttons. For private or login-only posts (common on Instagram), choose your browser under **Use my login from**; you must be signed in to the site in that browser.
+
+The [website](https://dheecodes.github.io/ytfast/) has the same paste box: it hands your link to the app running on your computer.
+
+## Command line
 
 ```bash
 ytfast                                                       # asks you to paste a link

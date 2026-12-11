@@ -14,6 +14,13 @@ say "Installing ytfast to $BIN"
 curl -fsSL "$REPO_RAW/ytfast" -o "$BIN/ytfast"
 chmod +x "$BIN/ytfast"
 
+# The paste-a-link browser app (`ytfast ui`)
+APP="${XDG_DATA_HOME:-$HOME/.local/share}/ytfast"
+mkdir -p "$APP"
+curl -fsSL "$REPO_RAW/app/app.py" -o "$APP/app.py"
+curl -fsSL "$REPO_RAW/app/ui.html" -o "$APP/ui.html"
+command -v python3 >/dev/null 2>&1 || warn "python3 is needed for 'ytfast ui'. Install it from https://www.python.org/downloads/"
+
 # yt-dlp: the engine that talks to YouTube
 if ! command -v yt-dlp >/dev/null 2>&1 && [ ! -x "$BIN/yt-dlp" ]; then
   say "Installing yt-dlp"
@@ -37,6 +44,15 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   fi
 fi
 
+# gallery-dl downloads photo posts (Instagram, X, Pinterest, Reddit…)
+if ! command -v gallery-dl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  say "Installing gallery-dl (for photo posts)"
+  python3 -m pip install --user --quiet --upgrade gallery-dl 2>/dev/null \
+    || warn "Couldn't install gallery-dl. Photo posts will be limited. Try: python3 -m pip install --user gallery-dl"
+  PYBIN=$(python3 -c 'import site,os;print(os.path.join(site.USER_BASE,"bin"))' 2>/dev/null || true)
+  [ -n "$PYBIN" ] && [ -x "$PYBIN/gallery-dl" ] && ln -sf "$PYBIN/gallery-dl" "$BIN/gallery-dl"
+fi
+
 # aria2c is optional and makes downloads faster still
 command -v aria2c >/dev/null 2>&1 || warn "Optional: install aria2 (brew install aria2 / apt install aria2) for even faster downloads."
 
@@ -46,4 +62,4 @@ case ":$PATH:" in
      echo "    export PATH=\"$BIN:\$PATH\"" ;;
 esac
 
-say "Done. Run  ytfast  and paste a YouTube link when asked."
+say "Done. Run  ytfast ui  to open the paste-a-link app, or  ytfast  in Terminal."

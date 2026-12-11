@@ -13,6 +13,8 @@
 # Usage:
 #   ytfast [options] URL [URL ...]
 #   ytfast              (no link: asks you to paste one)
+#   ytfast ui           (opens the paste-a-link app in your browser:
+#                        YouTube, Instagram, X, Facebook, TikTok and more)
 #
 # Options:
 #   -q HEIGHT   max video height, e.g. 2160, 1080, 720 (default: best available)
@@ -30,7 +32,19 @@ OUTDIR="$HOME/Downloads/ytfast"
 JOBS=4
 FRAGS=16
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# `ytfast ui` starts the browser app (app.py + ui.html).
+if [ "${1:-}" = "ui" ]; then
+  shift
+  self=$0; while [ -L "$self" ]; do self=$(readlink "$self"); done
+  for d in "$(cd "$(dirname "$self")" && pwd)/app" "${XDG_DATA_HOME:-$HOME/.local/share}/ytfast"; do
+    [ -f "$d/app.py" ] && exec python3 "$d/app.py" "$@"
+  done
+  echo "The ytfast app isn't installed. Re-run the installer:" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/Dheecodes/ytfast/main/install.sh | bash" >&2
+  exit 1
+fi
+
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while getopts ":q:ao:j:c:h" opt; do
   case $opt in

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytfast — paste a link, download anything</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+<style>
+  :root {
+    --bg:#0b0d12; --panel:#12161f; --panel2:#171c27; --line:#232a3a; --text:#e8ebf2; --muted:#98a2b6;
+    --accent:#ff3b5c; --ok:#3ddc97; --warn:#ffb03b; --err:#ff6b6b;
+    --yt:#ff3b3b; --ig:#e1306c; --x:#e8ebf2;
+    --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--text); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+    background: radial-gradient(900px 380px at 50% 0, rgba(255,59,92,.16), transparent 70%) no-repeat, var(--bg); min-height:100vh; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 20px 60px; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:22px 0 10px; }
+  .logo { font-weight:800; font-size:20px; letter-spacing:-.02em; } .logo span { color:var(--accent); }
+  .status { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--ok); box-shadow:0 0 10px var(--ok); }
+  h1 { font-size:clamp(28px,4.5vw,40px); letter-spacing:-.03em; line-height:1.1; margin:28px 0 8px; text-align:center; }
+  .lead { text-align:center; color:var(--muted); margin:0 0 26px; }
+
+  .tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px; }
+  .tab { display:flex; gap:10px; align-items:center; justify-content:center; padding:12px 10px; border-radius:12px; border:1px solid var(--line);
+    background:var(--panel); color:var(--muted); font:600 14px inherit; cursor:pointer; text-align:left; }
+  .tab svg { width:20px; height:20px; flex:none; }
+  .tab small { display:block; font-weight:400; font-size:12px; color:var(--muted); }
+  .tab[aria-selected="true"] { color:var(--text); border-color:var(--tabc,var(--accent)); background:var(--panel2); box-shadow:inset 0 0 0 1px var(--tabc,var(--accent)); }
+  .tab[data-s="youtube"] { --tabc:var(--yt); } .tab[data-s="instagram"] { --tabc:var(--ig); } .tab[data-s="any"] { --tabc:#7aa2ff; }
+
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px; }
+  .paste { display:flex; gap:8px; }
+  .paste input { flex:1; min-width:0; background:#0e1118; border:1px solid var(--line); border-radius:12px; color:var(--text);
+    padding:15px 16px; font:15px inherit; outline:none; }
+  .paste input:focus { border-color:#3a4560; box-shadow:0 0 0 3px rgba(122,162,255,.15); }
+  .btn { border:1px solid var(--line); background:var(--panel2); color:var(--text); border-radius:12px; padding:0 16px; font:600 14px inherit; cursor:pointer; white-space:nowrap; }
+  .btn:hover { filter:brightness(1.15); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; padding:0 22px; }
+  .btn:disabled { opacity:.5; cursor:not-allowed; filter:none; }
+  .hint { color:var(--muted); font-size:13px; margin:10px 2px 0; }
+
+  .kinds { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+  .kind { border:1px solid var(--line); background:#0e1118; color:var(--muted); border-radius:999px; padding:8px 14px; font:600 13px inherit; cursor:pointer; }
+  .kind[aria-pressed="true"] { color:#fff; background:var(--accent); border-color:var(--accent); }
+  .opts { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:center; margin-top:14px; font-size:13px; color:var(--muted); }
+  .opts select { background:#0e1118; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:13px inherit; }
+  .opts label { display:flex; gap:8px; align-items:center; }
+
+  .preview { display:none; gap:14px; align-items:center; margin-top:16px; padding:12px; border-radius:12px; background:#0e1118; border:1px solid var(--line); }
+  .preview.show { display:flex; }
+  .preview img { width:132px; height:74px; object-fit:cover; border-radius:8px; background:#1a2030; flex:none; }
+  .preview .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .preview .m { color:var(--muted); font-size:13px; }
+  .msg { margin-top:14px; font-size:14px; padding:10px 12px; border-radius:10px; display:none; }
+  .msg.show { display:block; } .msg.err { background:rgba(255,107,107,.1); color:var(--err); } .msg.info { background:rgba(122,162,255,.1); color:#a9c1ff; }
+  .go { display:flex; justify-content:flex-end; margin-top:16px; }
+  .go .btn { height:46px; font-size:15px; }
+
+  h2 { font-size:16px; margin:34px 2px 12px; display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; align-items:baseline; }
+  h2 span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  h2 span { color:var(--muted); font-weight:400; font-size:13px; }
+  .jobs { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+  .job { min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .job .top { display:flex; gap:10px; justify-content:space-between; align-items:center; }
+  .job .name { min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tag { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:2px 6px; flex:none; }
+  .bar { height:6px; background:#0e1118; border-radius:99px; overflow:hidden; margin:10px 0 6px; }
+  .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--warn)); transition:width .3s; }
+  .job .sub { color:var(--muted); font-size:13px; display:flex; justify-content:space-between; gap:10px; }
+  .job.done .bar i { background:var(--ok); } .job.error .sub { color:var(--err); }
+  .files { margin-top:10px; display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+  .file { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13px; }
+  .file span { flex:1 1 100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#c9d1e3; }
+  .file button, .file a { font:600 12px inherit; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel2); color:var(--text); cursor:pointer; text-decoration:none; }
+  .empty { color:var(--muted); font-size:14px; text-align:center; padding:22px; border:1px dashed var(--line); border-radius:14px; }
+  footer { color:var(--muted); font-size:12px; text-align:center; margin-top:40px; }
+  @media (max-width:640px) { .tab small { display:none; } .paste { flex-wrap:wrap; } .paste input { flex-basis:100%; } .paste .btn { height:42px; flex:1; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">yt<span>fast</span> ⚡</div>
+    <div class="status"><i class="dot"></i><span id="where">Running on this computer</span></div>
+  </header>
+
+  <h1>Paste a link. Download anything.</h1>
+  <p class="lead">Videos, music, thumbnails and photos from YouTube, Instagram, X, Facebook, TikTok and 1000+ other sites.</p>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-s="youtube" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="#ff3b3b"><path d="M23 7.2a3 3 0 0 0-2.1-2.1C19 4.6 12 4.6 12 4.6s-7 0-8.9.5A3 3 0 0 0 1 7.2 31 31 0 0 0 .6 12 31 31 0 0 0 1 16.8a3 3 0 0 0 2.1 2.1c1.9.5 8.9.5 8.9.5s7 0 8.9-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .4-4.8 31 31 0 0 0-.4-4.8ZM9.7 15.1V8.9l5.8 3.1-5.8 3.1Z"/></svg>
+      <div>YouTube<small>Video MP4 · Song MP3</small></div></button>
+    <button class="tab" role="tab" data-s="instagram" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#e1306c" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="#e1306c"/></svg>
+      <div>Instagram<small>Reels · Posts · Photos</small></div></button>
+    <button class="tab" role="tab" data-s="any" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="#e8ebf2"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.3L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8L17.8 3Zm-1.1 16.2h1.7L7.4 4.7H5.6l11.1 14.5Z"/></svg>
+      <div>X · Facebook · Any site<small>TikTok, Vimeo, Reddit…</small></div></button>
+  </div>
+
+  <div class="card">
+    <div class="paste">
+      <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste a YouTube link here…">
+      <button class="btn" id="pasteBtn" title="Paste from clipboard">📋 Paste</button>
+      <button class="btn" id="clearBtn" title="Clear">✕</button>
+    </div>
+    <p class="hint" id="hint">Copy the link from the address bar or the Share button, then paste it above.</p>
+
+    <div class="preview" id="preview">
+      <img id="pvImg" alt="">
+      <div style="min-width:0"><div class="t" id="pvTitle"></div><div class="m" id="pvMeta"></div></div>
+    </div>
+
+    <div class="kinds" id="kinds"></div>
+
+    <div class="opts">
+      <label id="qualityWrap">Quality
+        <select id="quality"><option value="">Best available</option><option>2160</option><option>1440</option><option>1080</option><option>720</option><option>480</option><option>360</option></select>
+      </label>
+      <label title="Needed for private or login-only posts (common on Instagram, Facebook, X). You must be signed in to the site in that browser.">Use my login from
+        <select id="browser"><option value="">— none —</option><option value="chrome">Chrome</option><option value="safari">Safari</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="arc">Arc</option></select>
+      </label>
+      <label><input type="checkbox" id="playlist"> Whole playlist / all items</label>
+    </div>
+
+    <div class="msg" id="msg"></div>
+    <div class="go"><button class="btn primary" id="goBtn" disabled>⬇ Download</button></div>
+  </div>
+
+  <h2>Downloads <span id="outdir"></span></h2>
+  <div class="jobs" id="jobs"><div class="empty">Nothing yet. Paste a link above to start.</div></div>
+
+  <footer>Only download content you own or have permission to save.</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SECTIONS = {
+  youtube:   { ph: "Paste a YouTube link here…  (youtube.com/watch?v=…, youtu.be/…, Shorts)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Song / Music MP3"],["thumbnail","🖼️ Thumbnail"]] },
+  instagram: { ph: "Paste an Instagram link here…  (reel, post, story)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos"],["thumbnail","🖼️ Thumbnail"]] },
+  any:       { ph: "Paste any link here…  (X, Facebook, TikTok, Vimeo, Reddit, SoundCloud…)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos / Images"],["thumbnail","🖼️ Thumbnail"]] },
+};
+let section = "youtube", kind = "video", info = null, infoFor = "";
+
+function detect(u) {
+  if (/(youtube\.com|youtu\.be|music\.youtube)/i.test(u)) return "youtube";
+  if (/instagram\.com/i.test(u)) return "instagram";
+  return /^https?:\/\//i.test(u) ? "any" : null;
+}
+function setSection(s, keepKind) {
+  section = s;
+  document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", t.dataset.s === s));
+  $("url").placeholder = SECTIONS[s].ph;
+  const ks = SECTIONS[s].kinds;
+  if (!keepKind || !ks.some(k => k[0] === kind)) kind = ks[0][0];
+  $("kinds").innerHTML = ks.map(([k, label]) => `<button class="kind" data-k="${k}" aria-pressed="${k === kind}">${label}</button>`).join("");
+  $("kinds").querySelectorAll(".kind").forEach(b => b.onclick = () => { kind = b.dataset.k; setSection(section, true); });
+  $("qualityWrap").style.display = kind === "video" ? "" : "none";
+}
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => { setSection(t.dataset.s); $("url").focus(); });
+
+function msg(text, type = "err") { const m = $("msg"); m.textContent = text; m.className = text ? `msg show ${type}` : "msg"; }
+function validUrl(u) { return /^https?:\/\/\S+$/i.test(u); }
+
+let infoTimer;
+function onUrl() {
+  const u = $("url").value.trim();
+  $("goBtn").disabled = !validUrl(u);
+  msg("");
+  if (!u) { $("preview").classList.remove("show"); return; }
+  if (!validUrl(u)) { msg("That isn't a link yet. It should start with https://"); return; }
+  const s = detect(u); if (s && s !== section) setSection(s, true);
+  clearTimeout(infoTimer); infoTimer = setTimeout(() => loadInfo(u), 350);
+}
+async function loadInfo(u) {
+  if (infoFor === u + $("browser").value) return;
+  infoFor = u + $("browser").value; info = null;
+  $("preview").classList.add("show"); $("pvImg").removeAttribute("src");
+  $("pvTitle").textContent = "Looking up the link…"; $("pvMeta").textContent = "";
+  try {
+    const r = await fetch("/api/info", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: u, browser: $("browser").value }) });
+    const d = await r.json();
+    if ($("url").value.trim() !== u) return;
+    if (!d.ok) {
+      $("pvTitle").textContent = "Couldn't read this link — you can still try downloading.";
+      $("pvMeta").textContent = d.error || ""; return;
+    }
+    info = d;
+    if (d.thumbnail) $("pvImg").src = d.thumbnail;
+    $("pvTitle").textContent = d.title;
+    const dur = d.duration ? new Date(d.duration * 1000).toISOString().substr(d.duration >= 3600 ? 11 : 14, d.duration >= 3600 ? 8 : 5) : "";
+    $("pvMeta").textContent = [d.site, d.uploader, dur, d.heights[0] ? d.heights[0] + "p max" : "", d.is_playlist ? d.count + " items" : ""].filter(Boolean).join(" · ");
+    if (!d.has_video && (kind === "video")) { kind = section === "youtube" ? "thumbnail" : "photos"; setSection(section, true); msg("This post has no video, so I picked " + (kind === "photos" ? "Photos" : "Thumbnail") + ".", "info"); }
+    if (d.is_playlist) $("playlist").checked = true;
+  } catch (e) { $("pvTitle").textContent = "Couldn't reach the ytfast app."; }
+}
+$("url").addEventListener("input", onUrl);
+$("url").addEventListener("keydown", e => { if (e.key === "Enter" && !$("goBtn").disabled) start(); });
+$("browser").addEventListener("change", () => { infoFor = ""; onUrl(); });
+$("pasteBtn").onclick = async () => {
+  try { $("url").value = (await navigator.clipboard.readText()).trim(); onUrl(); }
+  catch { $("url").focus(); msg("Press ⌘V (or Ctrl+V) to paste into the box.", "info"); }
+};
+$("clearBtn").onclick = () => { $("url").value = ""; infoFor = ""; onUrl(); $("url").focus(); };
+
+async function start() {
+  const u = $("url").value.trim(); if (!validUrl(u)) return;
+  $("goBtn").disabled = true;
+  try {
+    const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: u, kind, quality: $("quality").value, browser: $("browser").value, playlist: $("playlist").checked, title: info ? info.title : "" }) });
+    const d = await r.json();
+    if (!r.ok) msg(d.error || "Couldn't start the download.");
+    else { msg(""); poll(); }
+  } catch { msg("Couldn't reach the ytfast app. Is it still running? Start it with: ytfast ui"); }
+  setTimeout(() => $("goBtn").disabled = !validUrl($("url").value.trim()), 600);
+}
+$("goBtn").onclick = start;
+
+const KLABEL = { video: "MP4", audio: "MP3", thumbnail: "Thumbnail", photos: "Photos" };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let pollTimer;
+async function poll() {
+  clearTimeout(pollTimer);
+  let jobs = [];
+  try { jobs = await (await fetch("/api/jobs")).json(); } catch { pollTimer = setTimeout(poll, 3000); return; }
+  if (!jobs.length) { pollTimer = setTimeout(poll, 3000); return; }
+  $("jobs").innerHTML = jobs.map(j => {
+    const name = j.title || (j.files[0] || j.url);
+    const sub = j.status === "running"
+      ? `<span>${esc(j.stage && j.percent < 1 ? j.stage : (j.percent >= 100 ? "Finishing…" : j.percent.toFixed(1) + "%"))}</span><span>${esc([j.speed, j.eta && "ETA " + j.eta].filter(Boolean).join(" · "))}</span>`
+      : j.status === "done" ? `<span>✔ Saved ${j.files.length} file${j.files.length > 1 ? "s" : ""}${j.warning ? " · " + esc(j.warning) : ""}</span>` : `<span>${esc(j.error)}</span>`;
+    const files = j.status === "done" ? `<div class="files">${j.files.map(f => `<div class="file"><span>${esc(f)}</span>
+        <button data-a="open" data-f="${esc(f)}">Open</button><button data-a="reveal" data-f="${esc(f)}">Show in folder</button>
+        <a href="/api/file/${encodeURIComponent(f)}" download>Save as…</a></div>`).join("")}</div>` : "";
+    return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}</span></div>
+      <div class="bar"><i style="width:${j.status === "error" ? 100 : Math.max(2, j.percent)}%"></i></div><div class="sub">${sub}</div>${files}</div>`;
+  }).join("");
+  $("jobs").querySelectorAll("button[data-a]").forEach(b => b.onclick = () =>
+    fetch("/api/" + b.dataset.a, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: b.dataset.f }) }));
+  pollTimer = setTimeout(poll, jobs.some(j => j.status === "running") ? 700 : 4000);
+}
+
+(async () => {
+  setSection("youtube");
+  try { const p = await (await fetch("/api/ping")).json(); $("outdir").textContent = "saved to " + p.outdir.replace(/^\/(Users|home)\/[^/]+/, "~"); } catch {}
+  const q = new URLSearchParams(location.search);
+  if (q.get("url")) {
+    $("url").value = q.get("url"); onUrl();
+    if (q.get("kind") && SECTIONS[section].kinds.some(k => k[0] === q.get("kind"))) { kind = q.get("kind"); setSection(section, true); }
+    history.replaceState(null, "", "/");
+  } else $("url").focus();
+  poll();
+})();
+</script>
+</body>
+</html>
