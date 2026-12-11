@@ -46,4 +46,4 @@ case ":$PATH:" in
      echo "    export PATH=\"$BIN:\$PATH\"" ;;
 esac
 
-say "Done. Try:  ytfast \"https://www.youtube.com/watch?v=VIDEO_ID\""
+say "Done. Run  ytfast  and paste a YouTube link when asked."
