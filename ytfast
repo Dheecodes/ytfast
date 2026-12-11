@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# ytfast — a fast YouTube downloader built on yt-dlp.
+#
+# Why it is fast:
+#   * downloads many video fragments in parallel (-N 16)
+#   * splits plain (non-fragmented) streams into 10 MB HTTP chunks, which
+#     sidesteps YouTube's per-connection throttling
+#   * re-extracts the URL automatically if YouTube throttles below 100 KB/s
+#   * uses aria2c (16 connections per file) when it is installed
+#   * downloads several videos of a playlist/list at the same time (-j)
+#   * merges audio+video by stream copy (no re-encoding)
+#
+# Usage:
+#   ytfast [options] URL [URL ...]
+#
+# Options:
+#   -q HEIGHT   max video height, e.g. 2160, 1080, 720 (default: best available)
+#   -a          audio only (best audio, converted to mp3)
+#   -o DIR      output folder (default: ~/Downloads/ytfast)
+#   -j N        number of videos to download at the same time (default: 4)
+#   -c N        parallel fragments per video (default: 16)
+#   -h          show this help
+
+set -euo pipefail
+
+QUALITY=""
+AUDIO=0
+OUTDIR="$HOME/Downloads/ytfast"
+JOBS=4
+FRAGS=16
+
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+while getopts ":q:ao:j:c:h" opt; do
+  case $opt in
+    q) QUALITY=$OPTARG ;;
+    a) AUDIO=1 ;;
+    o) OUTDIR=$OPTARG ;;
+    j) JOBS=$OPTARG ;;
+    c) FRAGS=$OPTARG ;;
+    h) usage 0 ;;
+    \?) echo "Unknown option: -$OPTARG" >&2; usage 1 ;;
+    :)  echo "Option -$OPTARG needs a value" >&2; usage 1 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -ge 1 ] || usage 1
+
+command -v yt-dlp >/dev/null || { echo "yt-dlp is not installed: pip install -U yt-dlp" >&2; exit 1; }
+command -v ffmpeg >/dev/null || echo "warning: ffmpeg not found; audio+video merging will fail" >&2
+mkdir -p "$OUTDIR"
+
+ARGS=(
+  --concurrent-fragments "$FRAGS"
+  --http-chunk-size 10M
+  --throttled-rate 100K
+  --retries 10 --fragment-retries 10
+  --no-mtime
+  --no-part
+  --newline --progress
+  --download-archive "$OUTDIR/.archive.txt"   # skip anything already downloaded
+  -o "$OUTDIR/%(title).150B [%(id)s].%(ext)s"
+)
+
+if command -v aria2c >/dev/null; then
+  ARGS+=(--downloader aria2c --downloader-args "aria2c:-x16 -s16 -k1M --summary-interval=0")
+fi
+
+if [ "$AUDIO" = 1 ]; then
+  ARGS+=(-f "bestaudio/best" -x --audio-format mp3 --audio-quality 0)
+else
+  if [ -n "$QUALITY" ]; then
+    FMT="bv*[height<=$QUALITY]+ba/b[height<=$QUALITY]/bv*+ba/b"
+  else
+    FMT="bv*+ba/b"
+  fi
+  # Highest resolution first; at equal resolution prefer H.264 video and
+  # M4A (AAC) audio so the result plays everywhere. Always save as .mp4.
+  ARGS+=(-f "$FMT" -S "res,vcodec:h264,acodec:aac,ext:mp4:m4a" --merge-output-format mp4 --remux-video mp4)
+fi
+
+# Expand playlists/channels into individual video URLs so they can be
+# downloaded in parallel; single videos pass through unchanged.
+expand() {
+  for u in "$@"; do
+    if [[ "$u" == *"list="* || "$u" == *"/@"* || "$u" == *"/channel/"* || "$u" == *"/playlist"* ]]; then
+      yt-dlp --flat-playlist --print "https://www.youtube.com/watch?v=%(id)s" "$u"
+    else
+      echo "$u"
+    fi
+  done
+}
+
+URLS=()
+while IFS= read -r line; do [ -n "$line" ] && URLS+=("$line"); done < <(expand "$@")
+echo "▶ ${#URLS[@]} video(s) → $OUTDIR  (jobs=$JOBS, fragments=$FRAGS$(command -v aria2c >/dev/null && echo ', aria2c'))"
+
+start=$(date +%s)
+if [ "${#URLS[@]}" -eq 1 ]; then
+  yt-dlp "${ARGS[@]}" "${URLS[0]}"
+else
+  printf '%s\n' "${URLS[@]}" | xargs -P "$JOBS" -I{} yt-dlp "${ARGS[@]}" "{}"
+fi
+echo "✔ Done in $(( $(date +%s) - start ))s → $OUTDIR"
