@@ -82,6 +82,12 @@
   .pastebox input:focus { border-color:#3a4560; box-shadow:0 0 0 3px rgba(255,59,92,.15); }
   .go { border:0; background:var(--accent); color:#fff; border-radius:12px; padding:0 22px; font:700 15px inherit; cursor:pointer; white-space:nowrap; }
   .go:hover { filter:brightness(1.1); }
+  .cliprow { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin-top:12px; font-size:13px; color:var(--muted); }
+  .cliprow b { color:var(--text); font-weight:600; }
+  .cliprow label { display:flex; gap:6px; align-items:center; }
+  .cliprow input { width:84px; background:#0e1118; border:1px solid var(--line); border-radius:8px; color:var(--text); padding:6px 8px; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:center; outline:none; }
+  .cliprow input.bad { border-color:#e5484d; }
+  .cliprow small { flex-basis:100%; font-size:12px; }
   .kinds { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
   .kind { border:1px solid var(--line); background:#0e1118; color:var(--muted); border-radius:999px; padding:7px 13px; font:600 13px inherit; cursor:pointer; }
   .kind[aria-pressed="true"] { color:#fff; background:var(--accent); border-color:var(--accent); }
@@ -125,6 +131,12 @@
         <button class="go" id="go">⬇ Download</button>
       </div>
       <div class="kinds" id="kinds"></div>
+      <div class="cliprow" id="cliprow">
+        <b>✂ Cut a clip</b>
+        <label>Start <input id="cStart" placeholder="0:00" autocomplete="off"></label>
+        <label>End <input id="cEnd" placeholder="end" autocomplete="off"></label>
+        <small>Optional: download only part of the video, e.g. Start 1:30, End 2:45. Leave empty for the whole video.</small>
+      </div>
       <p class="appstatus" id="appstatus"><i></i><span>Checking for the ytfast app on this computer…</span></p>
       <div class="needapp" id="needapp" hidden>
         <b>One-time setup:</b> downloads run on your own computer (websites can't download from YouTube or Instagram by themselves).
@@ -180,6 +192,7 @@
       <thead><tr><th>Option</th><th>What it does</th><th>Default</th></tr></thead>
       <tbody>
         <tr><td><code>-q HEIGHT</code></td><td>Highest resolution: 2160, 1080, 720…</td><td>best</td></tr>
+        <tr><td><code>-s TIME</code> <code>-e TIME</code></td><td>Download only part of the video, from start to end time (e.g. <code>-s 1:30 -e 2:45</code>)</td><td>whole video</td></tr>
         <tr><td><code>-a</code></td><td>Audio only, saved as MP3</td><td>off</td></tr>
         <tr><td><code>-o DIR</code></td><td>Output folder</td><td>~/Downloads/ytfast</td></tr>
         <tr><td><code>-j N</code></td><td>Videos downloaded at the same time</td><td>4</td></tr>
@@ -240,7 +253,10 @@
     const box = document.getElementById("kinds");
     box.innerHTML = SECT[s].kinds.map(([k, l]) => `<button class="kind" data-k="${k}" aria-pressed="${k === kindSel}">${l}</button>`).join("");
     box.querySelectorAll(".kind").forEach(b => b.onclick = () => { kindSel = b.dataset.k; setSect(sect, true); });
+    document.getElementById("cliprow").style.display = kindSel === "video" || kindSel === "audio" ? "" : "none";
   }
+  const okTime = t => !t.trim() || /^(\d+(\.\d+)?)(:\d+(\.\d+)?){0,2}$/.test(t.trim()) || /^(\d+h)?\s*(\d+m)?\s*(\d+(\.\d+)?s)?$/i.test(t.trim());
+  ["cStart", "cEnd"].forEach(id => document.getElementById(id).addEventListener("input", e => e.target.classList.toggle("bad", !okTime(e.target.value))));
   document.querySelectorAll(".tab").forEach(t => t.onclick = () => setSect(t.dataset.s));
   document.getElementById("link").addEventListener("input", e => {
     const u = e.target.value;
@@ -259,7 +275,14 @@
   function go() {
     const inp = document.getElementById("link"), u = inp.value.trim();
     if (!/^https?:\/\/\S+$/i.test(u)) { inp.focus(); inp.placeholder = "Paste a link first: it starts with https://"; return; }
-    window.open(APP + "/?url=" + encodeURIComponent(u) + "&kind=" + kindSel, "ytfast");
+    let extra = "";
+    if (kindSel === "video" || kindSel === "audio") {
+      const a = document.getElementById("cStart").value.trim(), b = document.getElementById("cEnd").value.trim();
+      if (!okTime(a) || !okTime(b)) { document.getElementById(okTime(a) ? "cEnd" : "cStart").focus(); return; }
+      if (a) extra += "&start=" + encodeURIComponent(a);
+      if (b) extra += "&end=" + encodeURIComponent(b);
+    }
+    window.open(APP + "/?url=" + encodeURIComponent(u) + "&kind=" + kindSel + extra, "ytfast");
     if (!appOn) document.getElementById("needapp").hidden = false;
   }
   document.getElementById("go").onclick = go;

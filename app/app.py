@@ -33,6 +33,11 @@ FFMPEG = shutil.which("ffmpeg")
 
 SPEED = ["--concurrent-fragments", "16", "--http-chunk-size", "10M", "--throttled-rate", "100K",
          "--retries", "10", "--fragment-retries", "10", "--no-mtime", "--no-part"]
+# Standalone ffmpeg builds may not find the system certificates; clip
+# downloads make ffmpeg fetch from the site itself, so point it at them.
+for _ca in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
+    if not os.environ.get("SSL_CERT_FILE") and os.path.isfile(_ca):
+        os.environ["SSL_CERT_FILE"] = _ca
 NAME = "%(title).120B [%(id)s].%(ext)s"
 VIDEO_SORT = ["-S", "res,vcodec:h264,acodec:aac,ext:mp4:m4a", "--merge-output-format", "mp4", "--remux-video", "mp4"]
 BROWSERS = {"", "chrome", "safari", "firefox", "edge", "brave", "arc"}
@@ -51,8 +56,34 @@ def cookie_args(browser, tool="yt-dlp"):
     return ["--cookies-from-browser", browser] if browser else []
 
 
-def build_cmd(kind, url, quality, browser, playlist, workdir):
+def parse_time(t):
+    """'90', '1:30', '1:02:03' or '1m30s' -> seconds (float); '' -> None."""
+    t = str(t or "").strip().lower().replace(",", ".")
+    if not t:
+        return None
+    m = re.fullmatch(r"(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s?)?", t)
+    if m and any(m.groups()) and not re.fullmatch(r"\d+(\.\d+)?", t):
+        h, mi, se = m.groups()
+        return int(h or 0) * 3600 + int(mi or 0) * 60 + float(se or 0)
+    parts = t.split(":")
+    if len(parts) > 3 or not all(re.fullmatch(r"\d+(\.\d+)?", x) for x in parts):
+        raise ValueError(t)
+    secs = 0.0
+    for x in parts:
+        secs = secs * 60 + float(x)
+    return secs
+
+
+def fmt_time(s):
+    s = int(round(s))
+    return f"{s // 3600}h{s % 3600 // 60:02d}m{s % 60:02d}s" if s >= 3600 else f"{s // 60}m{s % 60:02d}s"
+
+
+def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None):
     out = str(workdir / NAME)
+    if clip and kind in ("video", "audio"):
+        a, b = clip
+        out = str(workdir / f"%(title).110B [%(id)s] clip {fmt_time(a)}-{fmt_time(b) if b else 'end'}.%(ext)s")
     if kind == "photos" and GALLERYDL:
         limit = [] if playlist else ["--range", "1-300"]
         return [GALLERYDL, "-D", str(workdir), *limit, *cookie_args(browser, "gallery-dl"), "--", url]
@@ -69,6 +100,10 @@ def build_cmd(kind, url, quality, browser, playlist, workdir):
         cmd += ["--skip-download", "--write-thumbnail", "--convert-thumbnails", "jpg"]
     elif kind == "photos":  # no gallery-dl: best effort with yt-dlp
         cmd += ["--write-thumbnail", "--convert-thumbnails", "jpg", "-f", "bv*+ba/b", *VIDEO_SORT]
+    if clip and kind in ("video", "audio"):
+        a, b = clip
+        # Download only this part; cut exactly at the times (re-encodes just the clip).
+        cmd += ["--download-sections", f"*{a:g}-{b:g}" if b else f"*{a:g}-inf", "--force-keyframes-at-cuts"]
     cmd += ["--", url]
     return cmd
 
@@ -103,7 +138,7 @@ def run_job(job_id):
     job = JOBS[job_id]
     workdir = OUTDIR / ".jobs" / job_id
     workdir.mkdir(parents=True, exist_ok=True)
-    cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir)
+    cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"))
     log = []
     try:
         code = stream(cmd, job, workdir, log)
@@ -282,10 +317,20 @@ class Handler(BaseHTTPRequestHandler):
             url, kind = data.get("url"), data.get("kind", "video")
             if not valid_url(url) or kind not in KINDS:
                 return self.send_json({"error": "That isn't a link. Copy it from the address bar; it starts with https://"}, 400)
+            try:
+                a, b = parse_time(data.get("start")), parse_time(data.get("end"))
+            except ValueError:
+                return self.send_json({"error": "Start/End time should look like 1:30 or 0:01:30 (minutes:seconds)."}, 400)
+            clip = None
+            if a is not None or b is not None:
+                a = a or 0.0
+                if b is not None and b <= a:
+                    return self.send_json({"error": "End time must be after the start time."}, 400)
+                clip = [a, b]
             job_id = uuid.uuid4().hex[:10]
             with LOCK:
                 JOBS[job_id] = {"id": job_id, "url": url, "kind": kind, "quality": str(data.get("quality", "")),
-                                "browser": browser, "playlist": bool(data.get("playlist")), "title": str(data.get("title", ""))[:200],
+                                "browser": browser, "playlist": bool(data.get("playlist")), "title": str(data.get("title", ""))[:200], "clip": clip,
                                 "status": "running", "percent": 0, "speed": "", "eta": "", "stage": "Starting…",
                                 "files": [], "error": "", "created": time.time()}
             threading.Thread(target=run_job, args=(job_id,), daemon=True).start()

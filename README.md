@@ -35,12 +35,14 @@ ytfast                                                       # asks you to paste
 ytfast "https://www.youtube.com/watch?v=VIDEO_ID"            # best quality, MP4
 ytfast -q 1080 "https://www.youtube.com/watch?v=VIDEO_ID"    # max 1080p
 ytfast -a "https://www.youtube.com/watch?v=VIDEO_ID"         # audio only, MP3
+ytfast -s 1:30 -e 2:45 "https://www.youtube.com/watch?v=VIDEO_ID"  # only 1:30 → 2:45
 ytfast -j 8 "https://www.youtube.com/playlist?list=LIST_ID"  # 8 videos at once
 ```
 
 | Option | What it does | Default |
 |---|---|---|
 | `-q HEIGHT` | Highest resolution to download (2160, 1080, 720…) | best |
+| `-s TIME` / `-e TIME` | Download only part of the video, from start to end (`90`, `1:30`, `1:02:03`) | whole video |
 | `-a` | Audio only, saved as MP3 | off |
 | `-o DIR` | Output folder | `~/Downloads/ytfast` |
 | `-j N` | Videos downloaded at the same time (playlists, channels, several links) | 4 |

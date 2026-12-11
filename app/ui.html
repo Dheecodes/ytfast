@@ -48,6 +48,23 @@
   .opts { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:center; margin-top:14px; font-size:13px; color:var(--muted); }
   .opts select { background:#0e1118; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:13px inherit; }
   .opts label { display:flex; gap:8px; align-items:center; }
+  .clip { margin-top:14px; padding:12px 14px; border:1px dashed var(--line); border-radius:10px; font-size:13px; color:var(--muted); }
+  .clip .row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+  .clip b { color:var(--text); font-weight:600; }
+  .clip input { width:92px; background:#0e1118; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; text-align:center; }
+  .clip input.bad { border-color:#e5484d; }
+  .clip .hint { margin-top:6px; font-size:12px; min-height:2.6em; }
+  .range { position:relative; height:34px; margin:12px 4px 2px; display:none; }
+  .range.on { display:block; }
+  .range .track { position:absolute; left:0; right:0; top:15px; height:5px; border-radius:3px; background:#262c3a; }
+  .range .fill { position:absolute; top:15px; height:5px; border-radius:3px; background:var(--accent,#ff3b5c); }
+  .range input[type=range] { position:absolute; left:0; top:6px; width:100%; height:22px; margin:0; background:none; pointer-events:none; -webkit-appearance:none; appearance:none; }
+  .range input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; pointer-events:auto; width:18px; height:18px; border-radius:50%; background:#fff; border:3px solid var(--accent,#ff3b5c); cursor:grab; box-shadow:0 1px 4px rgba(0,0,0,.5); }
+  .range input[type=range]::-moz-range-thumb { pointer-events:auto; width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--accent,#ff3b5c); cursor:grab; }
+  .range input[type=range]::-webkit-slider-runnable-track { background:none; }
+  .range input[type=range]:focus-visible::-webkit-slider-thumb { outline:2px solid #fff; outline-offset:2px; }
+  .range .ticks { position:absolute; left:0; right:0; top:26px; display:flex; justify-content:space-between; font-size:11px; color:var(--muted); pointer-events:none; }
+  .clip button { background:none; border:0; color:var(--accent,#7aa2ff); cursor:pointer; font:inherit; padding:0; }
 
   .preview { display:none; gap:14px; align-items:center; margin-top:16px; padding:12px; border-radius:12px; background:#0e1118; border:1px solid var(--line); }
   .preview.show { display:flex; }
@@ -127,6 +144,22 @@
       <label><input type="checkbox" id="playlist"> Whole playlist / all items</label>
     </div>
 
+    <div class="clip" id="clipWrap">
+      <div class="row">
+        <b>✂ Cut a clip</b>
+        <label>Start <input id="clipStart" placeholder="0:00" inputmode="decimal" autocomplete="off"></label>
+        <label>End <input id="clipEnd" placeholder="end" inputmode="decimal" autocomplete="off"></label>
+        <button type="button" id="clipReset">Whole video</button>
+      </div>
+      <div class="range" id="range">
+        <div class="track"></div><div class="fill" id="rFill"></div>
+        <input type="range" id="rStart" min="0" max="100" step="1" value="0" aria-label="Clip start">
+        <input type="range" id="rEnd" min="0" max="100" step="1" value="100" aria-label="Clip end">
+        <div class="ticks"><span>0:00</span><span id="rMid"></span><span id="rMax"></span></div>
+      </div>
+      <div class="hint" id="clipHint">Optional. Type times like 1:30 or 1:02:03 to download only that part. Leave empty for the whole video.</div>
+    </div>
+
     <div class="msg" id="msg"></div>
     <div class="go"><button class="btn primary" id="goBtn" disabled>⬇ Download</button></div>
   </div>
@@ -160,7 +193,72 @@ function setSection(s, keepKind) {
   $("kinds").innerHTML = ks.map(([k, label]) => `<button class="kind" data-k="${k}" aria-pressed="${k === kind}">${label}</button>`).join("");
   $("kinds").querySelectorAll(".kind").forEach(b => b.onclick = () => { kind = b.dataset.k; setSection(section, true); });
   $("qualityWrap").style.display = kind === "video" ? "" : "none";
+  $("clipWrap").style.display = kind === "video" || kind === "audio" ? "" : "none";
 }
+
+// ---- clip (start/end) ----
+function parseTime(t) {
+  t = String(t || "").trim().toLowerCase().replace(",", ".");
+  if (!t) return null;
+  let m = t.match(/^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s?)?$/);
+  if (m && (m[1] || m[2] || m[3]) && !/^\d+(\.\d+)?$/.test(t)) return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+  const p = t.split(":");
+  if (p.length > 3 || !p.every(x => /^\d+(\.\d+)?$/.test(x))) return NaN;
+  return p.reduce((a, x) => a * 60 + +x, 0);
+}
+function hms(s) {
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+}
+function clipCheck() {
+  const a = parseTime($("clipStart").value), b = parseTime($("clipEnd").value), dur = info && info.duration;
+  let err = "";
+  if (Number.isNaN(a)) err = "Start time should look like 1:30 (minutes:seconds).";
+  else if (Number.isNaN(b)) err = "End time should look like 2:45 (minutes:seconds).";
+  else if (a != null && b != null && b <= a) err = "End time must be after the start time.";
+  else if (dur && a != null && a >= dur) err = `Start is past the end of the video (${hms(dur)}).`;
+  else if (dur && b != null && b > dur + 1) err = `The video is only ${hms(dur)} long.`;
+  $("clipStart").classList.toggle("bad", Number.isNaN(a) || (!!err && err.startsWith("Start")));
+  $("clipEnd").classList.toggle("bad", Number.isNaN(b) || (!!err && !err.startsWith("Start")));
+  const hint = $("clipHint");
+  if (err) hint.textContent = "⚠ " + err;
+  else if (a != null || b != null) {
+    const s = a || 0, e = b != null ? b : dur;
+    hint.textContent = `Will download ${hms(s)} → ${e != null ? hms(e) : "end"}` + (e != null ? `  (${hms(e - s)} long)` : "") + ". Cut exactly at these times.";
+  } else hint.textContent = "Optional. Type times like 1:30 or 1:02:03 to download only that part. Leave empty for the whole video." + (dur ? ` This video is ${hms(dur)} long.` : "");
+  return err ? null : { start: a == null ? "" : String(a), end: b == null ? "" : String(b) };
+}
+// Slider: two handles over the selected video's length, kept in step with the boxes.
+function rangeSetup() {
+  const dur = info && info.duration && !info.is_playlist ? Math.floor(info.duration) : 0;
+  $("range").classList.toggle("on", dur > 1);
+  if (dur <= 1) return;
+  for (const id of ["rStart", "rEnd"]) $(id).max = dur;
+  $("rMax").textContent = hms(dur); $("rMid").textContent = hms(dur / 2);
+  rangeFromBoxes();
+}
+function rangePaint() {
+  const max = +$("rEnd").max || 1, a = +$("rStart").value, b = +$("rEnd").value;
+  $("rFill").style.left = (a / max * 100) + "%"; $("rFill").style.width = ((b - a) / max * 100) + "%";
+}
+function rangeFromBoxes() {
+  if (!$("range").classList.contains("on")) return;
+  const max = +$("rEnd").max, a = parseTime($("clipStart").value), b = parseTime($("clipEnd").value);
+  $("rStart").value = Number.isFinite(a) ? Math.min(a, max) : 0;
+  $("rEnd").value = Number.isFinite(b) ? Math.min(b, max) : max;
+  rangePaint();
+}
+function rangeInput(e) {
+  const max = +$("rEnd").max; let a = +$("rStart").value, b = +$("rEnd").value;
+  if (a >= b) { if (e.target.id === "rStart") a = $("rStart").value = Math.max(0, b - 1); else b = $("rEnd").value = Math.min(max, a + 1); }
+  $("clipStart").value = a > 0 ? hms(a) : "";
+  $("clipEnd").value = b < max ? hms(b) : "";
+  rangePaint(); clipCheck();
+}
+$("rStart").addEventListener("input", rangeInput);
+$("rEnd").addEventListener("input", rangeInput);
+["clipStart", "clipEnd"].forEach(id => $(id).addEventListener("input", () => { clipCheck(); rangeFromBoxes(); }));
+$("clipReset").onclick = () => { $("clipStart").value = ""; $("clipEnd").value = ""; clipCheck(); rangeFromBoxes(); };
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => { setSection(t.dataset.s); $("url").focus(); });
 
 function msg(text, type = "err") { const m = $("msg"); m.textContent = text; m.className = text ? `msg show ${type}` : "msg"; }
@@ -178,7 +276,7 @@ function onUrl() {
 }
 async function loadInfo(u) {
   if (infoFor === u + $("browser").value) return;
-  infoFor = u + $("browser").value; info = null;
+  infoFor = u + $("browser").value; info = null; $("range").classList.remove("on");
   $("preview").classList.add("show"); $("pvImg").removeAttribute("src");
   $("pvTitle").textContent = "Looking up the link…"; $("pvMeta").textContent = "";
   try {
@@ -196,6 +294,8 @@ async function loadInfo(u) {
     $("pvMeta").textContent = [d.site, d.uploader, dur, d.heights[0] ? d.heights[0] + "p max" : "", d.is_playlist ? d.count + " items" : ""].filter(Boolean).join(" · ");
     if (!d.has_video && (kind === "video")) { kind = section === "youtube" ? "thumbnail" : "photos"; setSection(section, true); msg("This post has no video, so I picked " + (kind === "photos" ? "Photos" : "Thumbnail") + ".", "info"); }
     if (d.is_playlist) $("playlist").checked = true;
+    if (d.duration) $("clipEnd").placeholder = hms(d.duration);
+    clipCheck(); rangeSetup();
   } catch (e) { $("pvTitle").textContent = "Couldn't reach the ytfast app."; }
 }
 $("url").addEventListener("input", onUrl);
@@ -205,14 +305,17 @@ $("pasteBtn").onclick = async () => {
   try { $("url").value = (await navigator.clipboard.readText()).trim(); onUrl(); }
   catch { $("url").focus(); msg("Press ⌘V (or Ctrl+V) to paste into the box.", "info"); }
 };
-$("clearBtn").onclick = () => { $("url").value = ""; infoFor = ""; onUrl(); $("url").focus(); };
+$("clearBtn").onclick = () => { $("url").value = ""; $("clipStart").value = ""; $("clipEnd").value = ""; infoFor = ""; onUrl(); $("url").focus(); };
 
 async function start() {
   const u = $("url").value.trim(); if (!validUrl(u)) return;
+  const useClip = kind === "video" || kind === "audio";
+  const clip = useClip ? clipCheck() : { start: "", end: "" };
+  if (!clip) { msg("Fix the clip Start/End time first, or click “Whole video”."); return; }
   $("goBtn").disabled = true;
   try {
     const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: u, kind, quality: $("quality").value, browser: $("browser").value, playlist: $("playlist").checked, title: info ? info.title : "" }) });
+      body: JSON.stringify({ url: u, kind, quality: $("quality").value, browser: $("browser").value, playlist: $("playlist").checked, title: info ? info.title : "", start: clip.start, end: clip.end }) });
     const d = await r.json();
     if (!r.ok) msg(d.error || "Couldn't start the download.");
     else { msg(""); poll(); }
@@ -237,7 +340,7 @@ async function poll() {
     const files = j.status === "done" ? `<div class="files">${j.files.map(f => `<div class="file"><span>${esc(f)}</span>
         <button data-a="open" data-f="${esc(f)}">Open</button><button data-a="reveal" data-f="${esc(f)}">Show in folder</button>
         <a href="/api/file/${encodeURIComponent(f)}" download>Save as…</a></div>`).join("")}</div>` : "";
-    return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}</span></div>
+    return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}${j.clip ? " ✂ " + hms(j.clip[0]) + "–" + (j.clip[1] != null ? hms(j.clip[1]) : "end") : ""}</span></div>
       <div class="bar"><i style="width:${j.status === "error" ? 100 : Math.max(2, j.percent)}%"></i></div><div class="sub">${sub}</div>${files}</div>`;
   }).join("");
   $("jobs").querySelectorAll("button[data-a]").forEach(b => b.onclick = () =>
@@ -252,6 +355,9 @@ async function poll() {
   if (q.get("url")) {
     $("url").value = q.get("url"); onUrl();
     if (q.get("kind") && SECTIONS[section].kinds.some(k => k[0] === q.get("kind"))) { kind = q.get("kind"); setSection(section, true); }
+    if (q.get("start")) $("clipStart").value = q.get("start").slice(0, 12);
+    if (q.get("end")) $("clipEnd").value = q.get("end").slice(0, 12);
+    clipCheck();
     history.replaceState(null, "", "/");
   } else $("url").focus();
   poll();

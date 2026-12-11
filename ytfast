@@ -19,6 +19,8 @@
 # Options:
 #   -q HEIGHT   max video height, e.g. 2160, 1080, 720 (default: best available)
 #   -a          audio only (best audio, converted to mp3)
+#   -s TIME     start time: download only from here (90, 1:30, 1:02:03)
+#   -e TIME     end time: download only up to here
 #   -o DIR      output folder (default: ~/Downloads/ytfast)
 #   -j N        number of videos to download at the same time (default: 4)
 #   -c N        parallel fragments per video (default: 16)
@@ -28,6 +30,8 @@ set -euo pipefail
 
 QUALITY=""
 AUDIO=0
+START=""
+END=""
 OUTDIR="$HOME/Downloads/ytfast"
 JOBS=4
 FRAGS=16
@@ -44,12 +48,14 @@ if [ "${1:-}" = "ui" ]; then
   exit 1
 fi
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
-while getopts ":q:ao:j:c:h" opt; do
+while getopts ":q:ao:j:c:s:e:h" opt; do
   case $opt in
     q) QUALITY=$OPTARG ;;
     a) AUDIO=1 ;;
+    s) START=$OPTARG ;;
+    e) END=$OPTARG ;;
     o) OUTDIR=$OPTARG ;;
     j) JOBS=$OPTARG ;;
     c) FRAGS=$OPTARG ;;
@@ -59,6 +65,24 @@ while getopts ":q:ao:j:c:h" opt; do
   esac
 done
 shift $((OPTIND - 1))
+
+# "1:02:03" / "1:30" / "90" -> seconds
+to_secs() {
+  local t=$1 total=0 part
+  [[ "$t" =~ ^[0-9]+(\.[0-9]+)?(:[0-9]+(\.[0-9]+)?){0,2}$ ]] || { echo "Time \"$t\" should look like 90, 1:30 or 1:02:03" >&2; exit 1; }
+  IFS=: read -ra parts <<<"$t"
+  for part in "${parts[@]}"; do total=$(awk -v a="$total" -v b="$part" 'BEGIN{print a*60+b}'); done
+  echo "$total"
+}
+SECTION=""
+if [ -n "$START$END" ]; then
+  S=$(to_secs "${START:-0}")
+  if [ -n "$END" ]; then
+    E=$(to_secs "$END")
+    awk -v a="$S" -v b="$E" 'BEGIN{exit !(b>a)}' || { echo "End time must be after the start time." >&2; exit 1; }
+  else E=inf; fi
+  SECTION="*$S-$E"
+fi
 
 is_url() { [[ "$1" =~ ^https?://[^[:space:]]+$ ]] && [[ "$1" != *VIDEO_ID* && "$1" != *LIST_ID* ]]; }
 
@@ -99,9 +123,19 @@ ARGS=(
   --no-mtime
   --no-part
   --newline --progress
-  --download-archive "$OUTDIR/.archive.txt"   # skip anything already downloaded
-  -o "$OUTDIR/%(title).150B [%(id)s].%(ext)s"
+  -o "$OUTDIR/%(title).150B [%(id)s]${SECTION:+ clip ${START:-0}-${END:-end}}.%(ext)s"
 )
+# Only a part of the video: fetch just that section and cut exactly at the times.
+# (Clips aren't recorded in the archive, so the full video can still be downloaded later.)
+if [ -n "$SECTION" ]; then
+  # Standalone ffmpeg builds may not find the system certificates.
+  for ca in /etc/ssl/cert.pem /etc/ssl/certs/ca-certificates.crt; do
+    [ -z "${SSL_CERT_FILE:-}" ] && [ -f "$ca" ] && export SSL_CERT_FILE="$ca"
+  done
+  ARGS+=(--download-sections "$SECTION" --force-keyframes-at-cuts)
+else
+  ARGS+=(--download-archive "$OUTDIR/.archive.txt")   # skip anything already downloaded
+fi
 
 if command -v aria2c >/dev/null; then
   ARGS+=(--downloader aria2c --downloader-args "aria2c:-x16 -s16 -k1M --summary-interval=0")
