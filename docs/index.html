@@ -239,6 +239,8 @@
 
   // Paste-a-link box: hands the link to the ytfast app running on this computer.
   const APP = "http://127.0.0.1:8765";
+  // The online ytfast server (works for anyone, nothing to install). Set after deploying to Render.
+  const SERVER = "";
   const SECT = {
     youtube: { ph: "Paste a YouTube link here…", kinds: [["video","🎬 Video MP4"],["audio","🎵 Song MP3"],["thumbnail","🖼️ Thumbnail"]] },
     instagram: { ph: "Paste an Instagram reel or post link…", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos"],["thumbnail","🖼️ Thumbnail"]] },
@@ -269,8 +271,10 @@
       const r = await fetch(APP + "/api/ping", { cache: "no-store" });
       appOn = (await r.json()).app === "ytfast";
     } catch { appOn = false; }
-    st.classList.toggle("on", appOn);
-    st.querySelector("span").textContent = appOn ? "ytfast app connected: downloads save to your Downloads folder" : "ytfast app not detected on this computer (see setup below if Download doesn't open it)";
+    st.classList.toggle("on", appOn || !!SERVER);
+    st.querySelector("span").textContent = appOn ? "ytfast app on this computer: downloads save to your Downloads folder"
+      : SERVER ? "Online: nothing to install, works on any phone or computer"
+      : "ytfast app not detected on this computer (see setup below if Download doesn't open it)";
   }
   function go() {
     const inp = document.getElementById("link"), u = inp.value.trim();
@@ -282,8 +286,11 @@
       if (a) extra += "&start=" + encodeURIComponent(a);
       if (b) extra += "&end=" + encodeURIComponent(b);
     }
-    window.open(APP + "/?url=" + encodeURIComponent(u) + "&kind=" + kindSel + extra, "ytfast");
-    if (!appOn) document.getElementById("needapp").hidden = false;
+    const target = appOn ? APP : (SERVER || APP);
+    // Online: open in this tab (phones block pop-ups); the local app opens in its own tab.
+    const link = target + "/?url=" + encodeURIComponent(u) + "&kind=" + kindSel + extra;
+    if (!appOn && SERVER) location.href = link; else window.open(link, "ytfast");
+    if (!appOn && !SERVER) document.getElementById("needapp").hidden = false;
   }
   document.getElementById("go").onclick = go;
   document.getElementById("link").addEventListener("keydown", e => { if (e.key === "Enter") go(); });

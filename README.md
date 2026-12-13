@@ -48,6 +48,21 @@ ytfast -j 8 "https://www.youtube.com/playlist?list=LIST_ID"  # 8 videos at once
 | `-j N` | Videos downloaded at the same time (playlists, channels, several links) | 4 |
 | `-c N` | Pieces of each video downloaded at the same time | 16 |
 
+## Online version (nothing to install)
+
+The same app runs as a website anyone can use from a phone or computer. To host your own copy for free on [Render](https://render.com):
+
+1. Sign in to Render with GitHub, then choose **New → Blueprint** and pick this repository. It reads [`render.yaml`](render.yaml) and builds the [`Dockerfile`](Dockerfile).
+2. When it's live, put its address (e.g. `https://ytfast-xxxx.onrender.com`) in `SERVER` in [`docs/index.html`](docs/index.html).
+
+Each visitor only sees their own downloads, finished files go straight to the visitor's device and are deleted from the server after an hour, and up to 3 downloads run at once. Limits:
+
+- Free Render servers go to sleep when unused, so the first visit can take about a minute.
+- YouTube sometimes blocks downloads from cloud servers ("Sign in to confirm you're not a bot"). If that happens often, you can add a `cookies.txt` as a Render **Secret File** and set `YTFAST_COOKIES_FILE=/etc/secrets/cookies.txt`. Use a spare account for this, because the site may block it.
+- Login-only posts (common on Instagram) need the app on your own computer, which can use your browser's login.
+
+Settings (environment variables): `YTFAST_MAX_JOBS` (3), `YTFAST_KEEP_MINUTES` (60), `YTFAST_MAX_FILESIZE` (1500M), `YTFAST_JOB_TIMEOUT` (1200 seconds).
+
 ## Why it's fast
 
 - Downloads 16 pieces of each video in parallel.

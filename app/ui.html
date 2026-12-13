@@ -94,6 +94,7 @@
   .files { margin-top:10px; display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
   .file { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13px; }
   .file span { flex:1 1 100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#c9d1e3; }
+  .file a.save { background:var(--accent); border-color:transparent; color:#fff; }
   .file button, .file a { font:600 12px inherit; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel2); color:var(--text); cursor:pointer; text-decoration:none; }
   .empty { color:var(--muted); font-size:14px; text-align:center; padding:22px; border:1px dashed var(--line); border-radius:14px; }
   footer { color:var(--muted); font-size:12px; text-align:center; margin-top:40px; }
@@ -141,7 +142,7 @@
       <label id="qualityWrap">Quality
         <select id="quality"><option value="">Best available</option><option>2160</option><option>1440</option><option>1080</option><option>720</option><option>480</option><option>360</option></select>
       </label>
-      <label title="Needed for private or login-only posts (common on Instagram, Facebook, X). You must be signed in to the site in that browser.">Use my login from
+      <label id="loginWrap" title="Needed for private or login-only posts (common on Instagram, Facebook, X). You must be signed in to the site in that browser.">Use my login from
         <select id="browser"><option value="">— none —</option><option value="chrome">Chrome</option><option value="safari">Safari</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="arc">Arc</option></select>
       </label>
       <label><input type="checkbox" id="playlist"> Whole playlist / all items</label>
@@ -175,6 +176,13 @@
 
 <script>
 const $ = id => document.getElementById(id);
+// A random id for this browser: on the online server, you only see your own downloads.
+const CLIENT = localStorage.ytfastClient || (localStorage.ytfastClient =
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join(""));
+const _fetch = window.fetch.bind(window);
+window.fetch = (u, o = {}) => String(u).startsWith("/api/") ? _fetch(u, { ...o, headers: { ...(o.headers || {}), "X-Ytfast-Client": CLIENT } }) : _fetch(u, o);
+let PUBLIC = false;
+const saved = new Set(JSON.parse(sessionStorage.ytfastSaved || "[]"));
 const SECTIONS = {
   youtube:   { ph: "Paste a YouTube link here…  (youtube.com/watch?v=…, youtu.be/…, Shorts)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Song / Music MP3"],["thumbnail","🖼️ Thumbnail"]] },
   instagram: { ph: "Paste an Instagram link here…  (reel, post, story)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos"],["thumbnail","🖼️ Thumbnail"]] },
@@ -340,9 +348,16 @@ async function poll() {
     const sub = j.status === "running"
       ? `<span>${esc(j.stage && j.percent < 1 ? j.stage : (j.percent >= 100 ? "Finishing…" : j.percent.toFixed(1) + "%"))}</span><span>${esc([j.speed, j.eta && "ETA " + j.eta].filter(Boolean).join(" · "))}</span>`
       : j.status === "done" ? `<span>✔ Saved ${j.files.length} file${j.files.length > 1 ? "s" : ""}${j.warning ? " · " + esc(j.warning) : ""}</span>` : `<span>${esc(j.error)}</span>`;
+    const href = f => PUBLIC ? `/api/file/${j.id}/${encodeURIComponent(f)}` : `/api/file/${encodeURIComponent(f)}`;
     const files = j.status === "done" ? `<div class="files">${j.files.map(f => `<div class="file"><span>${esc(f)}</span>
-        <button data-a="open" data-f="${esc(f)}">Open</button><button data-a="reveal" data-f="${esc(f)}">Show in folder</button>
-        <a href="/api/file/${encodeURIComponent(f)}" download>Save as…</a></div>`).join("")}</div>` : "";
+        ${PUBLIC ? `<a class="save" href="${href(f)}" download>⬇ Save to device</a>`
+                 : `<button data-a="open" data-f="${esc(f)}">Open</button><button data-a="reveal" data-f="${esc(f)}">Show in folder</button>
+        <a href="${href(f)}" download>Save as…</a>`}</div>`).join("")}</div>` : "";
+    // Online: send the first finished file to the visitor's browser automatically, once.
+    if (PUBLIC && j.status === "done" && j.files.length && !saved.has(j.id)) {
+      saved.add(j.id); sessionStorage.ytfastSaved = JSON.stringify([...saved]);
+      const a = document.createElement("a"); a.href = href(j.files[0]); a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+    }
     const cancel = j.status === "running" ? `<button class="cancel" data-cancel="${esc(j.id)}" ${j.cancel ? "disabled" : ""} title="Stop this download and delete its partial files">✕ Cancel</button>` : "";
     return `<div class="job ${j.status}"><div class="top"><div class="name">${esc(name)}</div><span class="tag">${KLABEL[j.kind]}${j.clip ? " ✂ " + hms(j.clip[0]) + "–" + (j.clip[1] != null ? hms(j.clip[1]) : "end") : ""}</span>${cancel}</div>
       <div class="bar"><i style="width:${j.status === "error" ? 100 : Math.max(2, j.percent)}%"></i></div><div class="sub">${sub}</div>${files}</div>`;
@@ -359,7 +374,17 @@ async function poll() {
 
 (async () => {
   setSection("youtube");
-  try { const p = await (await fetch("/api/ping")).json(); $("outdir").textContent = "saved to " + p.outdir.replace(/^\/(Users|home)\/[^/]+/, "~"); } catch {}
+  try {
+    const p = await (await fetch("/api/ping")).json();
+    PUBLIC = !!p.public;
+    if (PUBLIC) {
+      $("where").textContent = "Online · nothing to install";
+      $("loginWrap").style.display = "none";
+      $("outdir").textContent = `files save to your device · removed from the server after ${p.keep_minutes} min`;
+      // Mark downloads that finished in an earlier visit as already saved.
+      (await (await fetch("/api/jobs")).json()).forEach(j => { if (j.status === "done") saved.add(j.id); });
+    } else $("outdir").textContent = "saved to " + p.outdir.replace(/^\/(Users|home)\/[^/]+/, "~");
+  } catch {}
   const q = new URLSearchParams(location.search);
   if (q.get("url")) {
     $("url").value = q.get("url"); onUrl();

@@ -1,0 +1,14 @@
+# One-click deploy on Render: New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: ytfast
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/ping
+    autoDeploy: true
+    envVars:
+      - key: YTFAST_MAX_JOBS
+        value: "3"
+      - key: YTFAST_KEEP_MINUTES
+        value: "60"

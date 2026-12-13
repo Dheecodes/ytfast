@@ -5,12 +5,18 @@ Start it with `ytfast ui`. It serves a web page at http://127.0.0.1:8765 and
 downloads with yt-dlp (videos, audio, thumbnails from 1000+ sites) and
 gallery-dl (photos from Instagram, X, and other image sites) when installed.
 Only listens on 127.0.0.1, so nothing outside your computer can use it.
+
+Online server mode (YTFAST_PUBLIC=1, used by the Dockerfile): listens on all
+interfaces at $PORT, keeps each visitor's downloads private to that visitor,
+sends finished files to the visitor's browser and deletes them after an hour.
 """
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import ipaddress
 import subprocess
 import sys
 import threading
@@ -21,12 +27,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-HOST = "127.0.0.1"
-PORT = int(os.environ.get("YTFAST_PORT", "8765"))
-OUTDIR = Path(os.environ.get("YTFAST_OUT", Path.home() / "Downloads" / "ytfast")).expanduser()
+PUBLIC = os.environ.get("YTFAST_PUBLIC") == "1"
+HOST = "0.0.0.0" if PUBLIC else "127.0.0.1"
+PORT = int(os.environ.get("PORT") or os.environ.get("YTFAST_PORT", "8765"))
+OUTDIR = Path(os.environ.get("YTFAST_OUT") or ("/tmp/ytfast" if PUBLIC else Path.home() / "Downloads" / "ytfast")).expanduser()
+# Online server limits
+KEEP_SECS = int(os.environ.get("YTFAST_KEEP_MINUTES", "60")) * 60   # files deleted after this
+MAX_RUNNING = int(os.environ.get("YTFAST_MAX_JOBS", "3"))            # downloads at once, all visitors
+MAX_PER_CLIENT = 2                                                   # downloads at once, per visitor
+MAX_FILESIZE = os.environ.get("YTFAST_MAX_FILESIZE", "1500M")
+JOB_TIMEOUT = int(os.environ.get("YTFAST_JOB_TIMEOUT", "1200"))      # seconds
+COOKIES = ""   # optional cookies.txt for the server (YTFAST_COOKIES_FILE), copied to a writable place
 HERE = Path(__file__).resolve().parent
 UI_FILE = HERE / "ui.html"
-ALLOWED_ORIGINS = {"https://dheecodes.github.io", f"http://{HOST}:{PORT}", f"http://localhost:{PORT}"}
+ALLOWED_ORIGINS = {"https://dheecodes.github.io", f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}",
+                   *filter(None, os.environ.get("YTFAST_ORIGINS", "").split(","))}
 
 YTDLP = shutil.which("yt-dlp")
 GALLERYDL = shutil.which("gallery-dl")
@@ -54,7 +69,21 @@ def valid_url(u):
 
 
 def cookie_args(browser, tool="yt-dlp"):
+    if PUBLIC:
+        return ["--cookies", COOKIES] if COOKIES else []
     return ["--cookies-from-browser", browser] if browser else []
+
+
+def public_url_ok(u):
+    """Online server: only fetch public internet addresses (no localhost / private network)."""
+    host = urlparse(u).hostname or ""
+    if not host or host.endswith((".local", ".internal", "localhost")):
+        return False
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(host, None)}
+    except OSError:
+        return False
+    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
 
 
 def parse_time(t):
@@ -86,11 +115,13 @@ def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None):
         a, b = clip
         out = str(workdir / f"%(title).110B [%(id)s] clip {fmt_time(a)}-{fmt_time(b) if b else 'end'}.%(ext)s")
     if kind == "photos" and GALLERYDL:
-        limit = [] if playlist else ["--range", "1-300"]
+        limit = ["--range", "1-60"] if PUBLIC else ([] if playlist else ["--range", "1-300"])
         return [GALLERYDL, "-D", str(workdir), *limit, *cookie_args(browser, "gallery-dl"), "--", url]
     cmd = [YTDLP, *SPEED, "--newline", "--progress", "-o", out, *cookie_args(browser)]
     if not playlist:
         cmd.append("--no-playlist")
+    if PUBLIC:
+        cmd += ["--max-filesize", MAX_FILESIZE, "--playlist-items", "1:25"]
     if kind == "video":
         q = int(quality) if str(quality).isdigit() else 0
         fmt = f"bv*[height<={q}]+ba/b[height<={q}]/bv*+ba/b" if q else "bv*+ba/b"
@@ -109,11 +140,12 @@ def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None):
     return cmd
 
 
-def unique_dest(path):
-    dest = OUTDIR / path.name
+def unique_dest(path, folder=None):
+    folder = folder or OUTDIR
+    dest = folder / path.name
     n = 1
     while dest.exists():
-        dest = OUTDIR / f"{path.stem} ({n}){path.suffix}"
+        dest = folder / f"{path.stem} ({n}){path.suffix}"
         n += 1
     return dest
 
@@ -145,24 +177,34 @@ def run_job(job_id):
     workdir.mkdir(parents=True, exist_ok=True)
     cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"))
     log = []
+    dest_dir = OUTDIR / "files" / job_id if PUBLIC else OUTDIR
+    timer = None
+    if PUBLIC:
+        def too_long():
+            job["timed_out"] = True
+            cancel_job(job)
+        timer = threading.Timer(JOB_TIMEOUT, too_long)
+        timer.daemon = True
+        timer.start()
     try:
         code = stream(cmd, job, workdir, log)
         # Photos from a page gallery-dl doesn't know: scan the page for images.
         if job.get("cancel"):
-            job.update(status="cancelled", stage="", speed="", eta="", error="Cancelled. Partial files were removed.")
+            job.update(status="cancelled", stage="", speed="", eta="", error=CANCEL_MSG(job))
             return
         if job["kind"] == "photos" and GALLERYDL and not any(workdir.rglob("*.*")) \
                 and any("unsupported url" in l.lower() for l in log):
             job["stage"] = "Looking for images on the page…"
             code = stream(cmd[:-1] + ["generic:" + job["url"]], job, workdir, log)
         if job.get("cancel"):
-            job.update(status="cancelled", stage="", speed="", eta="", error="Cancelled. Partial files were removed.")
+            job.update(status="cancelled", stage="", speed="", eta="", error=CANCEL_MSG(job))
             return
         files = []
         for f in sorted(p for p in workdir.rglob("*") if p.is_file()):
             if f.suffix in (".part", ".ytdl", ".temp") or ".f" in f.stem.split(" [")[-1]:
                 continue
-            dest = unique_dest(f)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = unique_dest(f, dest_dir)
             shutil.move(str(f), dest)
             files.append(dest.name)
         if files:
@@ -175,8 +217,33 @@ def run_job(job_id):
     except Exception as e:  # noqa: BLE001
         job.update(status="error", error=str(e))
     finally:
+        if timer:
+            timer.cancel()
         shutil.rmtree(workdir, ignore_errors=True)
         job["finished"] = time.time()
+
+
+def CANCEL_MSG(job):
+    if job.get("timed_out"):
+        return f"Stopped: it took longer than {JOB_TIMEOUT // 60} minutes. Try a lower quality or a shorter clip."
+    return "Cancelled. Partial files were removed."
+
+
+def cleanup_loop():
+    """Online server: forget finished jobs and delete their files after KEEP_SECS."""
+    while True:
+        time.sleep(60)
+        now = time.time()
+        with LOCK:
+            old = [i for i, j in JOBS.items() if j.get("finished") and now - j["finished"] > KEEP_SECS]
+            for i in old:
+                JOBS.pop(i, None)
+        for i in old:
+            shutil.rmtree(OUTDIR / "files" / i, ignore_errors=True)
+        # Anything orphaned (e.g. after a restart)
+        for d in (OUTDIR / "files").glob("*"):
+            if d.name not in JOBS and now - d.stat().st_mtime > KEEP_SECS:
+                shutil.rmtree(d, ignore_errors=True)
 
 
 def cancel_job(job):
@@ -205,6 +272,10 @@ def friendly_error(err, job):
     e = err.replace("ERROR: ", "")
     low = e.lower()
     if any(k in low for k in ("login", "sign in", "cookies", "private", "rate-limit", "not available", "registered users")):
+        if PUBLIC:
+            if "not a bot" in low or "sign in to confirm" in low:
+                return "The site is blocking the online server right now. Try again later, or use the free ytfast app on your computer (see the website)."
+            return e + "  →  This post needs a login, which the online version can't use. The free ytfast app on your computer can use your own login."
         return e + "  →  Tip: pick your browser under “Use my login” (you must be signed in to the site there) and try again."
     if "unsupported url" in low:
         if job["kind"] != "photos":
@@ -286,12 +357,23 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def host_ok(self):
+        if PUBLIC:
+            return True
         # Block DNS-rebinding: only answer requests addressed to this machine.
         return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
 
     def origin_ok(self):
         o = self.headers.get("Origin")
+        if PUBLIC and o and urlparse(o).netloc == self.headers.get("Host", ""):
+            return True  # the server's own page
         return o is None or o in ALLOWED_ORIGINS
+
+    def client(self):
+        """Online server: each visitor's browser sends a random id; jobs are visible only to it."""
+        if not PUBLIC:
+            return ""
+        c = self.headers.get("X-Ytfast-Client", "")
+        return c if re.fullmatch(r"[A-Za-z0-9-]{16,64}", c) else None
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -311,16 +393,25 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if path == "/api/ping":
-            return self.send_json({"ok": True, "app": "ytfast", "outdir": str(OUTDIR),
+            return self.send_json({"ok": True, "app": "ytfast", "outdir": "" if PUBLIC else str(OUTDIR),
+                                   "public": PUBLIC, "keep_minutes": KEEP_SECS // 60,
                                    "gallery_dl": bool(GALLERYDL), "ffmpeg": bool(FFMPEG)})
         if path == "/api/jobs":
+            me = self.client()
             with LOCK:
-                jobs = sorted(JOBS.values(), key=lambda j: j["created"], reverse=True)[:30]
-            return self.send_json([{k: v for k, v in j.items() if k != "pid"} for j in jobs])
+                jobs = sorted((j for j in JOBS.values() if j.get("client", "") == me), key=lambda j: j["created"], reverse=True)[:30]
+            return self.send_json([{k: v for k, v in j.items() if k not in ("pid", "client")} for j in jobs])
         if path.startswith("/api/file/"):
-            name = Path(path[len("/api/file/"):]).name
             from urllib.parse import unquote
-            f = OUTDIR / unquote(name)
+            rest = unquote(path[len("/api/file/"):])
+            if PUBLIC:
+                # /api/file/<job id>/<name>; the long random job id is the key to the file.
+                job_id, _, name = rest.partition("/")
+                if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+                    return self.send_json({"error": "not found"}, 404)
+                f = OUTDIR / "files" / job_id / Path(name).name
+            else:
+                f = OUTDIR / Path(rest).name
             if not f.is_file():
                 return self.send_json({"error": "not found"}, 404)
             self.send_response(200)
@@ -338,10 +429,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "forbidden"}, 403)
         path = urlparse(self.path).path
         data = self.body()
-        browser = data.get("browser", "") if data.get("browser", "") in BROWSERS else ""
+        browser = data.get("browser", "") if data.get("browser", "") in BROWSERS and not PUBLIC else ""
+        me = self.client()
+        if me is None:
+            return self.send_json({"error": "Please reload the page."}, 400)
         if path == "/api/info":
             if not valid_url(data.get("url")):
                 return self.send_json({"ok": False, "error": "That isn't a link. Copy it from the address bar; it starts with https://"})
+            if PUBLIC and not public_url_ok(data["url"]):
+                return self.send_json({"ok": False, "error": "That address can't be reached from the server."})
             try:
                 return self.send_json(get_info(data["url"], browser))
             except subprocess.TimeoutExpired:
@@ -350,6 +446,15 @@ class Handler(BaseHTTPRequestHandler):
             url, kind = data.get("url"), data.get("kind", "video")
             if not valid_url(url) or kind not in KINDS:
                 return self.send_json({"error": "That isn't a link. Copy it from the address bar; it starts with https://"}, 400)
+            if PUBLIC:
+                if not public_url_ok(url):
+                    return self.send_json({"error": "That address can't be reached from the server."}, 400)
+                with LOCK:
+                    running = [j for j in JOBS.values() if j["status"] == "running"]
+                if sum(j.get("client") == me for j in running) >= MAX_PER_CLIENT:
+                    return self.send_json({"error": f"You already have {MAX_PER_CLIENT} downloads running. Wait for one to finish or cancel it."}, 429)
+                if len(running) >= MAX_RUNNING:
+                    return self.send_json({"error": "The server is busy with other downloads. Try again in a minute."}, 429)
             try:
                 a, b = parse_time(data.get("start")), parse_time(data.get("end"))
             except ValueError:
@@ -360,9 +465,9 @@ class Handler(BaseHTTPRequestHandler):
                 if b is not None and b <= a:
                     return self.send_json({"error": "End time must be after the start time."}, 400)
                 clip = [a, b]
-            job_id = uuid.uuid4().hex[:10]
+            job_id = uuid.uuid4().hex if PUBLIC else uuid.uuid4().hex[:10]
             with LOCK:
-                JOBS[job_id] = {"id": job_id, "url": url, "kind": kind, "quality": str(data.get("quality", "")),
+                JOBS[job_id] = {"id": job_id, "client": me, "url": url, "kind": kind, "quality": str(data.get("quality", "")),
                                 "browser": browser, "playlist": bool(data.get("playlist")), "title": str(data.get("title", ""))[:200], "clip": clip,
                                 "status": "running", "percent": 0, "speed": "", "eta": "", "stage": "Starting…",
                                 "files": [], "error": "", "created": time.time()}
@@ -370,10 +475,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"id": job_id})
         if path == "/api/cancel":
             job = JOBS.get(str(data.get("id", "")))
-            if not job:
+            if not job or job.get("client", "") != me:
                 return self.send_json({"error": "not found"}, 404)
             return self.send_json({"ok": cancel_job(job)})
-        if path in ("/api/reveal", "/api/open"):
+        if path in ("/api/reveal", "/api/open") and not PUBLIC:
             f = OUTDIR / Path(str(data.get("file", ""))).name
             if not f.is_file():
                 return self.send_json({"error": "not found"}, 404)
@@ -396,6 +501,20 @@ def main():
         return
     # Leftover temp folders from downloads interrupted when the app last closed.
     shutil.rmtree(OUTDIR / ".jobs", ignore_errors=True)
+    if PUBLIC:
+        global COOKIES
+        src = os.environ.get("YTFAST_COOKIES_FILE", "")
+        if src and os.path.isfile(src):
+            COOKIES = str(OUTDIR / "cookies.txt")
+            shutil.copy(src, COOKIES)
+        shutil.rmtree(OUTDIR / "files", ignore_errors=True)
+        threading.Thread(target=cleanup_loop, daemon=True).start()
+        print(f"⚡ ytfast online server on port {PORT}  (files kept {KEEP_SECS // 60} min, cookies: {'yes' if COOKIES else 'no'})", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return
     print(f"⚡ ytfast UI running at {url}  (saving to {OUTDIR})")
     if not GALLERYDL:
         print("   Tip: install gallery-dl for Instagram/X photo posts:  python3 -m pip install --user gallery-dl")
