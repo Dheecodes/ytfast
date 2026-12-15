@@ -137,7 +137,7 @@
         <label>End <input id="cEnd" placeholder="end" autocomplete="off"></label>
         <small>Optional: download only part of the video, e.g. Start 1:30, End 2:45. Leave empty for the whole video.</small>
       </div>
-      <p class="appstatus" id="appstatus"><i></i><span>Checking for the ytfast app on this computer…</span></p>
+      <p class="appstatus on" id="appstatus"><i></i><span>Online: nothing to install, works on any phone or computer</span></p>
       <div class="needapp" id="needapp" hidden>
         <b>One-time setup:</b> downloads run on your own computer (websites can't download from YouTube or Instagram by themselves).
         <ol><li>Open <b>Terminal</b> and paste the install command below.</li><li>Run <code>ytfast ui</code> and keep it open.</li><li>Come back here and click <b>Download</b> again.</li></ol>
@@ -240,7 +240,7 @@
   // Paste-a-link box: hands the link to the ytfast app running on this computer.
   const APP = "http://127.0.0.1:8765";
   // The online ytfast server (works for anyone, nothing to install). Set after deploying to Render.
-  const SERVER = "";
+  const SERVER = "https://ytfast.onrender.com";
   const SECT = {
     youtube: { ph: "Paste a YouTube link here…", kinds: [["video","🎬 Video MP4"],["audio","🎵 Song MP3"],["thumbnail","🖼️ Thumbnail"]] },
     instagram: { ph: "Paste an Instagram reel or post link…", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos"],["thumbnail","🖼️ Thumbnail"]] },

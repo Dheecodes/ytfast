@@ -37,6 +37,7 @@ MAX_RUNNING = int(os.environ.get("YTFAST_MAX_JOBS", "3"))            # downloads
 MAX_PER_CLIENT = 2                                                   # downloads at once, per visitor
 MAX_FILESIZE = os.environ.get("YTFAST_MAX_FILESIZE", "1500M")
 JOB_TIMEOUT = int(os.environ.get("YTFAST_JOB_TIMEOUT", "1200"))      # seconds
+PROXY = os.environ.get("YTFAST_PROXY", "")                         # optional proxy for the online server
 COOKIES = ""   # optional cookies.txt for the server (YTFAST_COOKIES_FILE), copied to a writable place
 HERE = Path(__file__).resolve().parent
 UI_FILE = HERE / "ui.html"
@@ -68,9 +69,37 @@ def valid_url(u):
     return isinstance(u, str) and re.match(r"^https?://[^\s]+$", u) is not None and len(u) < 4000
 
 
+# YouTube often refuses cloud servers through its normal web player. On the
+# online server, try YouTube's other players in turn and remember which works.
+YT_RE = re.compile(r"(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$")
+YT_CLIENTS = ["", "tv_simply", "web_safari", "mweb", "tv", "web_embedded", "android_vr", "ios", "web_creator"]
+YT_BLOCKED = ("player response", "not a bot", "sign in to confirm", "po token", "http error 403",
+              "video unavailable", "requested format is not available", "only images are available",
+              "page needs to be reloaded", "precondition check failed")
+yt_good = [""]   # the player that worked last
+
+
+def is_youtube(u):
+    return bool(YT_RE.search((urlparse(u).hostname or "").lower()))
+
+
+def yt_order():
+    return [yt_good[0]] + [c for c in YT_CLIENTS if c != yt_good[0]]
+
+
+def yt_args(client):
+    return ["--extractor-args", f"youtube:player_client={client}"] if client else []
+
+
+def yt_blocked(text):
+    t = text.lower()
+    return any(k in t for k in YT_BLOCKED)
+
+
 def cookie_args(browser, tool="yt-dlp"):
     if PUBLIC:
-        return ["--cookies", COOKIES] if COOKIES else []
+        extra = ["--proxy", PROXY] if PROXY and tool == "yt-dlp" else []
+        return extra + (["--cookies", COOKIES] if COOKIES else [])
     return ["--cookies-from-browser", browser] if browser else []
 
 
@@ -109,7 +138,7 @@ def fmt_time(s):
     return f"{s // 3600}h{s % 3600 // 60:02d}m{s % 60:02d}s" if s >= 3600 else f"{s // 60}m{s % 60:02d}s"
 
 
-def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None):
+def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None, yt_client=""):
     out = str(workdir / NAME)
     if clip and kind in ("video", "audio"):
         a, b = clip
@@ -117,7 +146,7 @@ def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None):
     if kind == "photos" and GALLERYDL:
         limit = ["--range", "1-60"] if PUBLIC else ([] if playlist else ["--range", "1-300"])
         return [GALLERYDL, "-D", str(workdir), *limit, *cookie_args(browser, "gallery-dl"), "--", url]
-    cmd = [YTDLP, *SPEED, "--newline", "--progress", "-o", out, *cookie_args(browser)]
+    cmd = [YTDLP, *SPEED, "--newline", "--progress", "-o", out, *cookie_args(browser), *yt_args(yt_client)]
     if not playlist:
         cmd.append("--no-playlist")
     if PUBLIC:
@@ -175,7 +204,9 @@ def run_job(job_id):
     job = JOBS[job_id]
     workdir = OUTDIR / ".jobs" / job_id
     workdir.mkdir(parents=True, exist_ok=True)
-    cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"))
+    retry_yt = PUBLIC and is_youtube(job["url"]) and job["kind"] != "photos"
+    clients = yt_order() if retry_yt else [""]
+    cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"), clients[0])
     log = []
     dest_dir = OUTDIR / "files" / job_id if PUBLIC else OUTDIR
     timer = None
@@ -188,6 +219,18 @@ def run_job(job_id):
         timer.start()
     try:
         code = stream(cmd, job, workdir, log)
+        # Online server + YouTube refused us: try YouTube's other players.
+        for c in clients[1:]:
+            if job.get("cancel") or code == 0 or not yt_blocked("\n".join(log[-8:])):
+                break
+            shutil.rmtree(workdir, ignore_errors=True)
+            workdir.mkdir(parents=True, exist_ok=True)
+            job.update(stage="YouTube is slow to answer, trying another way…", percent=0)
+            log.clear()
+            cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"), c)
+            code = stream(cmd, job, workdir, log)
+            if not code:
+                yt_good[0] = c
         # Photos from a page gallery-dl doesn't know: scan the page for images.
         if job.get("cancel"):
             job.update(status="cancelled", stage="", speed="", eta="", error=CANCEL_MSG(job))
@@ -286,8 +329,19 @@ def friendly_error(err, job):
 
 
 def get_info(url, browser):
-    cmd = [YTDLP, "-J", "--no-playlist", "--flat-playlist", "--no-warnings", *cookie_args(browser), "--", url]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    clients = yt_order() if PUBLIC and is_youtube(url) else [""]
+    t0 = time.time()
+    for c in clients:
+        if time.time() - t0 > 75:
+            break
+        cmd = [YTDLP, "-J", "--no-playlist", "--flat-playlist", "--no-warnings", *cookie_args(browser), *yt_args(c), "--", url]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        if p.returncode == 0:
+            if len(clients) > 1:
+                yt_good[0] = c
+            break
+        if not yt_blocked(p.stderr):
+            break
     if p.returncode != 0:
         err = next((l for l in p.stderr.splitlines() if "ERROR" in l), p.stderr.strip()[-300:])
         return {"ok": False, "error": friendly_error(err, {"kind": "video"})}
