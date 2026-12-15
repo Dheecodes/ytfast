@@ -286,15 +286,18 @@
       if (a) extra += "&start=" + encodeURIComponent(a);
       if (b) extra += "&end=" + encodeURIComponent(b);
     }
-    const target = appOn ? APP : (SERVER || APP);
+    // Always the online server when there is one: same on every phone and computer.
+    const target = SERVER || APP;
     // Online: open in this tab (phones block pop-ups); the local app opens in its own tab.
     const link = target + "/?url=" + encodeURIComponent(u) + "&kind=" + kindSel + extra;
-    if (!appOn && SERVER) location.href = link; else window.open(link, "ytfast");
+    if (SERVER) location.href = link; else window.open(link, "ytfast");
     if (!appOn && !SERVER) document.getElementById("needapp").hidden = false;
   }
   document.getElementById("go").onclick = go;
   document.getElementById("link").addEventListener("keydown", e => { if (e.key === "Enter") go(); });
-  setSect("youtube"); checkApp(); setInterval(checkApp, 8000);
+  setSect("youtube");
+  if (!SERVER) { checkApp(); setInterval(checkApp, 8000); }
+  else fetch(SERVER + "/api/ping", { cache: "no-store" }).catch(() => {});  // wake the free server early
 
   // Typing demo of a ytfast session
   const lines = [
