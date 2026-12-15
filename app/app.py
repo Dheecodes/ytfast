@@ -75,7 +75,8 @@ YT_RE = re.compile(r"(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$")
 YT_CLIENTS = ["", "tv_simply", "web_safari", "mweb", "tv", "web_embedded", "android_vr", "ios", "web_creator"]
 YT_BLOCKED = ("player response", "not a bot", "sign in to confirm", "po token", "http error 403",
               "video unavailable", "requested format is not available", "only images are available",
-              "page needs to be reloaded", "precondition check failed")
+              "page needs to be reloaded", "precondition check failed", "no player url",
+              "failed to extract", "unable to extract", "nsig", "n challenge", "content isn't available")
 yt_good = [""]   # the player that worked last
 
 
@@ -314,6 +315,9 @@ def cancel_job(job):
 def friendly_error(err, job):
     e = err.replace("ERROR: ", "")
     low = e.lower()
+    if PUBLIC and "[youtube]" in low and yt_blocked(low) and "private video" not in low:
+        return ("YouTube is blocking the online server right now, so this video can't be downloaded here. "
+                "Other sites (X, Facebook, TikTok, Instagram public posts…) still work.")
     if any(k in low for k in ("login", "sign in", "cookies", "private", "rate-limit", "not available", "registered users")):
         if PUBLIC:
             if "not a bot" in low or "sign in to confirm" in low:
