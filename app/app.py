@@ -136,6 +136,11 @@ def expand_url(u):
     return f"https://www.pinterest.com/pin/{m.group(1)}/" if m else final
 
 
+# Pinterest locks out an address for a while after a handful of requests, so a
+# download reuses the details fetched when the link was pasted instead of asking again.
+INFO_CACHE = {}
+
+
 def speed_args(url):
     # Pinterest serves videos as byte ranges; splitting them into chunks breaks the download.
     if PIN_RE.search((urlparse(url).hostname or "").lower()):
@@ -249,6 +254,11 @@ def run_job(job_id):
     retry_yt = PUBLIC and is_youtube(job["url"]) and job["kind"] != "photos"
     clients = yt_order() if retry_yt else [""]
     cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"), clients[0])
+    cached = INFO_CACHE.get(job["url"])
+    if cached and time.time() - cached[0] < 900 and cmd[0] == YTDLP and cmd[-2:] == ["--", job["url"]]:
+        info_file = OUTDIR / ".jobs" / f"{job_id}.info.json"
+        info_file.write_text(cached[1])
+        cmd = cmd[:-2] + ["--load-info-json", str(info_file)]
     log = []
     dest_dir = OUTDIR / "files" / job_id if PUBLIC else OUTDIR
     timer = None
@@ -305,6 +315,7 @@ def run_job(job_id):
         if timer:
             timer.cancel()
         shutil.rmtree(workdir, ignore_errors=True)
+        (OUTDIR / ".jobs" / f"{job_id}.info.json").unlink(missing_ok=True)
         job["finished"] = time.time()
 
 
@@ -356,6 +367,8 @@ def cancel_job(job):
 def friendly_error(err, job):
     e = err.replace("ERROR: ", "")
     low = e.lower()
+    if "[pinterest]" in low and ("403" in low or "not permitted" in low):
+        return "Pinterest is limiting " + ("the server" if PUBLIC else "your connection") + " for a few minutes. Please try again shortly."
     if PUBLIC and "[youtube]" in low and yt_blocked(low) and "private video" not in low:
         return ("YouTube is blocking the online server right now, so this video can't be downloaded here. "
                 "Other sites (X, Facebook, TikTok, Instagram public posts…) still work.")
@@ -395,6 +408,11 @@ def get_info(url, browser):
         err = next((l for l in p.stderr.splitlines() if "ERROR" in l), p.stderr.strip()[-300:])
         return {"ok": False, "error": friendly_error(err, {"kind": "video"})}
     d = json.loads(p.stdout)
+    if PIN_RE.search((urlparse(url).hostname or "").lower()):
+        now = time.time()
+        for k in [k for k, v in INFO_CACHE.items() if now - v[0] > 900]:
+            INFO_CACHE.pop(k, None)
+        INFO_CACHE[url] = (now, p.stdout)
     heights = sorted({f.get("height") for f in d.get("formats") or [] if f.get("height") and f.get("vcodec") != "none"}, reverse=True)
     thumb = d.get("thumbnail") or next((t.get("url") for t in reversed(d.get("thumbnails") or []) if t.get("url")), "")
     return {
