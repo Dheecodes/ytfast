@@ -10,6 +10,7 @@ Online server mode (YTFAST_PUBLIC=1, used by the Dockerfile): listens on all
 interfaces at $PORT, keeps each visitor's downloads private to that visitor,
 sends finished files to the visitor's browser and deletes them after an hour.
 """
+import html
 import json
 import os
 import re
@@ -136,9 +137,104 @@ def expand_url(u):
     return f"https://www.pinterest.com/pin/{m.group(1)}/" if m else final
 
 
-# Pinterest locks out an address for a while after a handful of requests, so a
-# download reuses the details fetched when the link was pasted instead of asking again.
-INFO_CACHE = {}
+# Pinterest shuts automated tools out of the data yt-dlp reads, so pins are looked
+# up through Pinterest's public embed service (what other sites use to show pins).
+PIN_ID_RE = re.compile(r"/pin/(?:[\w-]+--)?(\d+)")
+PIN_CACHE = {}
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+
+def _pinimg(u):
+    return isinstance(u, str) and u.startswith("https://") and \
+        re.search(r"(^|\.)pinimg\.com$", (urlparse(u).hostname or "").lower()) is not None
+
+
+def _video_lists(o):
+    if isinstance(o, dict):
+        if isinstance(o.get("video_list"), dict):
+            yield o["video_list"]
+        for v in o.values():
+            yield from _video_lists(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _video_lists(v)
+
+
+def pin_data(url):
+    if not PIN_RE.search((urlparse(url).hostname or "").lower()):
+        return None
+    m = PIN_ID_RE.search(urlparse(url).path)
+    if not m:
+        return None
+    pid = m.group(1)
+    hit = PIN_CACHE.get(pid)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids={pid}",
+                                     headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            p = (json.load(r).get("data") or [None])[0]
+    except Exception:
+        return None
+    if not isinstance(p, dict):
+        return None
+    hls = mp4 = None
+    height, dur, vthumb = 0, None, ""
+    for vl in _video_lists({"videos": p.get("videos"), "story": p.get("story_pin_data")}):
+        for k, v in vl.items():
+            if not isinstance(v, dict) or not _pinimg(v.get("url")):
+                continue
+            dur = dur or (v.get("duration") or 0) / 1000 or None
+            vthumb = vthumb or v.get("thumbnail") or ""
+            if v["url"].endswith(".m3u8"):
+                hls = hls or v["url"]
+            elif v["url"].endswith(".mp4") and (v.get("height") or 0) >= height:
+                mp4 = v["url"]
+            height = max(height, v.get("height") or 0)
+        if hls or mp4:
+            break
+    imgs = p.get("images") or {}
+    small = next((imgs[k]["url"] for k in ("564x", "474x", "236x") if isinstance(imgs.get(k), dict)), "")
+    if not _pinimg(small):
+        small = vthumb if _pinimg(vthumb) else ""
+    big = re.sub(r"/(\d+x|\d+x\d+)/", "/originals/", small, count=1) if small else ""
+    desc = html.unescape(p.get("description") or "").strip().splitlines()
+    title = (desc[0] if desc and desc[0].strip() else "") or "Pinterest pin"
+    info = {"id": pid, "title": title[:100], "uploader": ((p.get("pinner") or {}).get("full_name") or ""),
+            "video": hls or mp4, "height": height, "duration": dur,
+            "images": [u for u in (big, small) if u], "thumbnail": small or vthumb}
+    if not info["video"] and not info["images"]:
+        return None
+    PIN_CACHE[pid] = (time.time(), info)
+    return info
+
+
+# Saves a picture: tries each link in turn (full size first).
+FETCH_IMG = r"""
+import sys, urllib.request
+base = sys.argv[1]
+for u in sys.argv[2:]:
+    ext = u.rsplit(".", 1)[-1].split("?")[0].lower()
+    ext = ext if ext in ("jpg", "jpeg", "png", "gif", "webp") else "jpg"
+    try:
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read()
+        if data:
+            open(base + "." + ext, "wb").write(data)
+            print("[download] 100% of the picture", flush=True)
+            sys.exit(0)
+    except Exception as e:
+        print("could not get", u, e, flush=True)
+print("ERROR: Could not download the picture.", flush=True)
+sys.exit(1)
+"""
+
+
+def safe_name(t):
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", t).strip()[:110] or "Pinterest pin"
 
 
 def speed_args(url):
@@ -185,11 +281,12 @@ def fmt_time(s):
     return f"{s // 3600}h{s % 3600 // 60:02d}m{s % 60:02d}s" if s >= 3600 else f"{s // 60}m{s % 60:02d}s"
 
 
-def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None, yt_client=""):
-    out = str(workdir / NAME)
+def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None, yt_client="", name=None):
+    stem = name.replace("%", "%%") if name else "%(title).110B [%(id)s]"
+    out = str(workdir / (stem + ".%(ext)s")) if name else str(workdir / NAME)
     if clip and kind in ("video", "audio"):
         a, b = clip
-        out = str(workdir / f"%(title).110B [%(id)s] clip {fmt_time(a)}-{fmt_time(b) if b else 'end'}.%(ext)s")
+        out = str(workdir / f"{stem} clip {fmt_time(a)}-{fmt_time(b) if b else 'end'}.%(ext)s")
     if kind == "photos" and GALLERYDL:
         limit = ["--range", "1-60"] if PUBLIC else ([] if playlist else ["--range", "1-300"])
         return [GALLERYDL, "-D", str(workdir), *limit, *cookie_args(browser, "gallery-dl"), "--", url]
@@ -254,11 +351,13 @@ def run_job(job_id):
     retry_yt = PUBLIC and is_youtube(job["url"]) and job["kind"] != "photos"
     clients = yt_order() if retry_yt else [""]
     cmd = build_cmd(job["kind"], job["url"], job["quality"], job["browser"], job["playlist"], workdir, job.get("clip"), clients[0])
-    cached = INFO_CACHE.get(job["url"])
-    if cached and time.time() - cached[0] < 900 and cmd[0] == YTDLP and cmd[-2:] == ["--", job["url"]]:
-        info_file = OUTDIR / ".jobs" / f"{job_id}.info.json"
-        info_file.write_text(cached[1])
-        cmd = cmd[:-2] + ["--load-info-json", str(info_file)]
+    pin = pin_data(job["url"])
+    if pin:
+        name = f"{safe_name(pin['title'])} [{pin['id']}]"
+        if job["kind"] in ("video", "audio") and pin["video"]:
+            cmd = build_cmd(job["kind"], pin["video"], job["quality"], "", False, workdir, job.get("clip"), name=name)
+        else:  # photos, thumbnail, or a photo pin
+            cmd = [sys.executable, "-c", FETCH_IMG, str(workdir / name), *pin["images"]]
     log = []
     dest_dir = OUTDIR / "files" / job_id if PUBLIC else OUTDIR
     timer = None
@@ -315,7 +414,6 @@ def run_job(job_id):
         if timer:
             timer.cancel()
         shutil.rmtree(workdir, ignore_errors=True)
-        (OUTDIR / ".jobs" / f"{job_id}.info.json").unlink(missing_ok=True)
         job["finished"] = time.time()
 
 
@@ -387,6 +485,11 @@ def friendly_error(err, job):
 
 
 def get_info(url, browser):
+    pin = pin_data(url)
+    if pin:
+        return {"ok": True, "title": pin["title"], "uploader": pin["uploader"], "site": "Pinterest",
+                "duration": pin["duration"], "thumbnail": pin["thumbnail"], "heights": [pin["height"]] if pin["height"] else [],
+                "is_playlist": False, "count": 1, "has_video": bool(pin["video"])}
     clients = yt_order() if PUBLIC and is_youtube(url) else [""]
     t0 = time.time()
     for c in clients:
@@ -408,11 +511,6 @@ def get_info(url, browser):
         err = next((l for l in p.stderr.splitlines() if "ERROR" in l), p.stderr.strip()[-300:])
         return {"ok": False, "error": friendly_error(err, {"kind": "video"})}
     d = json.loads(p.stdout)
-    if PIN_RE.search((urlparse(url).hostname or "").lower()):
-        now = time.time()
-        for k in [k for k, v in INFO_CACHE.items() if now - v[0] > 900]:
-            INFO_CACHE.pop(k, None)
-        INFO_CACHE[url] = (now, p.stdout)
     heights = sorted({f.get("height") for f in d.get("formats") or [] if f.get("height") and f.get("vcodec") != "none"}, reverse=True)
     thumb = d.get("thumbnail") or next((t.get("url") for t in reversed(d.get("thumbnails") or []) if t.get("url")), "")
     return {
