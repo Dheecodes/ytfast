@@ -186,7 +186,7 @@ const saved = new Set(JSON.parse(sessionStorage.ytfastSaved || "[]"));
 const SECTIONS = {
   youtube:   { ph: "Paste a YouTube link here…  (youtube.com/watch?v=…, youtu.be/…, Shorts)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Song / Music MP3"],["thumbnail","🖼️ Thumbnail"]] },
   instagram: { ph: "Paste an Instagram link here…  (reel, post, story)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos"],["thumbnail","🖼️ Thumbnail"]] },
-  any:       { ph: "Paste any link here…  (X, Facebook, TikTok, Vimeo, Reddit, SoundCloud…)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos / Images"],["thumbnail","🖼️ Thumbnail"]] },
+  any:       { ph: "Paste any link here…  (X, Facebook, Pinterest, TikTok, Vimeo, Reddit…)", kinds: [["video","🎬 Video MP4"],["audio","🎵 Audio MP3"],["photos","📷 Photos / Images"],["thumbnail","🖼️ Thumbnail"]] },
 };
 let section = "youtube", kind = "video", info = null, infoFor = "";
 

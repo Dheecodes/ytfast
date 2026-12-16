@@ -116,6 +116,47 @@ def public_url_ok(u):
     return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
 
 
+# Pinterest's app shares pin.it short links, which yt-dlp can't open: expand them first.
+PIN_RE = re.compile(r"(^|\.)(pinterest\.[a-z.]+|pin\.it|pinimg\.com)$")
+
+
+def expand_url(u):
+    if (urlparse(u).hostname or "").lower() != "pin.it":
+        return u
+    import urllib.request
+    try:
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            final = r.geturl()
+    except Exception:
+        return u
+    if not PIN_RE.search((urlparse(final).hostname or "").lower()):
+        return u
+    m = re.search(r"/pin/(?:[\w-]+--)?(\d+)", final)
+    return f"https://www.pinterest.com/pin/{m.group(1)}/" if m else final
+
+
+def speed_args(url):
+    # Pinterest serves videos as byte ranges; splitting them into chunks breaks the download.
+    if PIN_RE.search((urlparse(url).hostname or "").lower()):
+        i = SPEED.index("--http-chunk-size")
+        return SPEED[:i] + SPEED[i + 2:]
+    return SPEED
+
+
+def photo_info(url):
+    """yt-dlp found no video: see whether gallery-dl can get the post's pictures."""
+    try:
+        g = subprocess.run([GALLERYDL, "-g", "--range", "1", "--", url], capture_output=True, text=True, timeout=45)
+    except subprocess.TimeoutExpired:
+        return None
+    first = next((l.strip() for l in g.stdout.splitlines() if l.strip().startswith("http")), "")
+    if not first:
+        return None
+    return {"ok": True, "title": "Photo post", "uploader": "", "site": (urlparse(url).hostname or "").removeprefix("www."),
+            "duration": None, "thumbnail": first, "heights": [], "is_playlist": False, "count": 1, "has_video": False}
+
+
 def parse_time(t):
     """'90', '1:30', '1:02:03' or '1m30s' -> seconds (float); '' -> None."""
     t = str(t or "").strip().lower().replace(",", ".")
@@ -147,7 +188,7 @@ def build_cmd(kind, url, quality, browser, playlist, workdir, clip=None, yt_clie
     if kind == "photos" and GALLERYDL:
         limit = ["--range", "1-60"] if PUBLIC else ([] if playlist else ["--range", "1-300"])
         return [GALLERYDL, "-D", str(workdir), *limit, *cookie_args(browser, "gallery-dl"), "--", url]
-    cmd = [YTDLP, *SPEED, "--newline", "--progress", "-o", out, *cookie_args(browser), *yt_args(yt_client)]
+    cmd = [YTDLP, *speed_args(url), "--newline", "--progress", "-o", out, *cookie_args(browser), *yt_args(yt_client)]
     if not playlist:
         cmd.append("--no-playlist")
     if PUBLIC:
@@ -347,6 +388,10 @@ def get_info(url, browser):
         if not yt_blocked(p.stderr):
             break
     if p.returncode != 0:
+        if GALLERYDL and "no video formats" in p.stderr.lower():
+            info = photo_info(url)
+            if info:
+                return info
         err = next((l for l in p.stderr.splitlines() if "ERROR" in l), p.stderr.strip()[-300:])
         return {"ok": False, "error": friendly_error(err, {"kind": "video"})}
     d = json.loads(p.stdout)
@@ -492,6 +537,8 @@ class Handler(BaseHTTPRequestHandler):
         if me is None:
             return self.send_json({"error": "Please reload the page."}, 400)
         if path == "/api/info":
+            if valid_url(data.get("url")):
+                data["url"] = expand_url(data["url"])
             if not valid_url(data.get("url")):
                 return self.send_json({"ok": False, "error": "That isn't a link. Copy it from the address bar; it starts with https://"})
             if PUBLIC and not public_url_ok(data["url"]):
@@ -502,6 +549,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": False, "error": "The site took too long to answer."})
         if path == "/api/download":
             url, kind = data.get("url"), data.get("kind", "video")
+            if valid_url(url):
+                url = expand_url(url)
             if not valid_url(url) or kind not in KINDS:
                 return self.send_json({"error": "That isn't a link. Copy it from the address bar; it starts with https://"}, 400)
             if PUBLIC:

@@ -117,7 +117,6 @@ mkdir -p "$OUTDIR"
 
 ARGS=(
   --concurrent-fragments "$FRAGS"
-  --http-chunk-size 10M
   --throttled-rate 100K
   --retries 10 --fragment-retries 10
   --no-mtime
@@ -125,6 +124,8 @@ ARGS=(
   --newline --progress
   -o "$OUTDIR/%(title).150B [%(id)s]${SECTION:+ clip ${START:-0}-${END:-end}}.%(ext)s"
 )
+# Pinterest serves videos as byte ranges, which chunked requests break.
+case "$*" in *pinterest.*|*pin.it/*) ;; *) ARGS+=(--http-chunk-size 10M) ;; esac
 # Only a part of the video: fetch just that section and cut exactly at the times.
 # (Clips aren't recorded in the archive, so the full video can still be downloaded later.)
 if [ -n "$SECTION" ]; then
